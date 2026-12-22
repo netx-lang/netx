@@ -50,6 +50,7 @@ class CDCAnalysisTest {
         var aliases = new AliasAnalysis(pack);
         aliases.analyze();
         new CombinationalLoopAnalysis(pack, aliases).analyze();
+        aliases.rewriteConstantShift();
         return new CDCAnalysis(pack, clocks);
     }
 
@@ -123,6 +124,51 @@ class CDCAnalysisTest {
         compiler(code.formatted("copy[1]")).compile();
         var error = assertThrows(TypeCheckingException.class, () -> compiler(code.formatted("copy[0]")).compile());
         assertTrue(error.getMessage().contains("may glitch"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"SHL", "LSHR", "ASHR"})
+    void testShift(String op) {
+        var code = """
+                component top : [a, b, x] -> y {
+                    wire a of clock(A); wire b of clock(B);
+                    wire x, y of bit(4);
+                    auto r <> REGISTER(true) <> [a, x];
+                    auto amount <> %s;
+                    y <> SYNC <> [b, %s <> [r, amount]];
+                }
+                """;
+        for (var amount : List.of("3'd1", "CAST(3) <> 3'd1")) {
+            var result = infer(code.formatted(amount, op));
+            assertEquals(Set.of(B), result.types().gamma().uses(wire(result, "r")));
+        }
+        var error = assertThrows(TypeCheckingException.class,
+                () -> compiler(code.formatted("r[1:0]", op)).compile());
+        assertTrue(error.getMessage().contains("may glitch"));
+    }
+
+    @Test
+    void testShiftProjection() {
+        var code = """
+                component top : [clk, x, y] -> z {
+                    wire clk of clock; wire x, y, z of bit(1);
+                    auto g <> AND <> [x, y];
+                    wire data of bit(4);
+                    data <> CONCAT <> [g, x, y, g];
+                    wire shifted of bit(4);
+                    shifted <> %s <> [data, %s];
+                    z <> SYNC <> [clk, shifted[%d]];
+                }
+                """;
+        compiler(code.formatted("SHL", 1, 0)).compile();
+        compiler(code.formatted("LSHR", 1, 3)).compile();
+        compiler(code.formatted("LSHR", 1, 0)).compile();
+        compiler(code.formatted("SHL", "40'h100000000", 3)).compile();
+        for (var input : List.of(code.formatted("SHL", 1, 1), code.formatted("LSHR", 1, 2),
+                code.formatted("ASHR", 1, 3), code.formatted("ASHR", 4, 0), code.formatted("LSHR", 0, 0))) {
+            var error = assertThrows(TypeCheckingException.class, () -> compiler(input).compile());
+            assertTrue(error.getMessage().contains("may glitch"));
+        }
     }
 
     @Test

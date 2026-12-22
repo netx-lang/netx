@@ -43,6 +43,22 @@ public final class AliasAnalysis extends CircuitAnalysis {
         derived.computeIfAbsent(scope, _ -> new ArrayList<>()).add(new ComponentScope.Alias(lhs, rhs));
     }
 
+    public void rewriteConstantShift() {
+        pack.forEachSubComponent(scope -> {
+            if (!scope.isBuiltin()) {
+                return;
+            }
+            switch (scope.asBuiltin()) {
+                case SHL, LSHR, ASHR -> {
+                    var pins = scope.getInputs();
+                    if (repOf(pins.get(1)) instanceof Value amount) {
+                        pins.set(1, amount);
+                    }
+                }
+            }
+        });
+    }
+
     void rewrite() {
         derived.forEach((scope, additions) -> scope.getAliases().addAll(additions));
         derived.clear();

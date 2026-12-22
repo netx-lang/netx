@@ -8,6 +8,7 @@ import pascal.netx.util.lang.BitVector;
 import pascal.netx.util.lang.BuiltinComponent;
 
 import javax.annotation.Nullable;
+import java.math.BigInteger;
 import java.util.*;
 import java.util.function.ObjIntConsumer;
 import java.util.function.Predicate;
@@ -296,20 +297,40 @@ final class CDCSketch {
                     lo += input.width();
                 }
             }
-            case CAST, UCAST -> {
-                var input = (Wire) pins.getFirst();
-                int width = Math.min(widthOf(input), output.width());
-                connect(new Edge(new Slice(input, 0, width), builtin, new Slice(output.wire(), 0, width)));
-                if (output.width() > width) {
-                    var high = new Slice(output.wire(), width, output.width() - width);
-                    if (builtin == CAST) {
-                        connect(new Edge(new Slice(input, width - 1, 1), CAST, high));
-                    } else {
-                        constant(high, BitVector.fromLong(high.width(), 0));
-                    }
+            case CAST, UCAST -> route(Slice.of(pins.getFirst()), output, 0, builtin == CAST);
+            case SHL, LSHR, ASHR -> {
+                if (!(pins.getLast() instanceof Value amount)) {
+                    pins.forEach(pin -> connect(new Edge(Slice.of(pin), builtin, output)));
+                    return;
                 }
+                var input = Slice.of(pins.getFirst());
+                int limit = builtin == SHL ? output.width() : input.width();
+                int shift = amount.toBitVector().asUnsignedBI().min(BigInteger.valueOf(limit)).intValue();
+                route(input, output, builtin == SHL ? shift : -shift, builtin == ASHR);
             }
             default -> pins.forEach(pin -> connect(new Edge(Slice.of(pin), builtin, output)));
+        }
+    }
+
+    // Casts and constant shifts only route bits, with zero or sign padding.
+    private void route(Slice input, Slice output, int offset, boolean signed) {
+        int src = Math.max(0, -offset);
+        int dst = Math.max(0, offset);
+        int width = Math.min(input.width() - src, output.width() - dst);
+        if (dst > 0) {
+            constant(new Slice(output.wire(), 0, dst), BitVector.fromLong(dst, 0));
+        }
+        if (width > 0) {
+            connect(new Edge(new Slice(input.wire(), src, width), TO, new Slice(output.wire(), dst, width)));
+        }
+        int end = dst + width;
+        if (end < output.width()) {
+            var high = new Slice(output.wire(), end, output.width() - end);
+            if (signed) {
+                connect(new Edge(new Slice(input.wire(), input.width() - 1, 1), CAST, high));
+            } else {
+                constant(high, BitVector.fromLong(high.width(), 0));
+            }
         }
     }
 
