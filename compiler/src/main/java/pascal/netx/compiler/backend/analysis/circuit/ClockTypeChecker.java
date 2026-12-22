@@ -3,14 +3,16 @@ package pascal.netx.compiler.backend.analysis.circuit;
 import pascal.netx.compiler.backend.analysis.circuit.constraint.WireConstraint;
 import pascal.netx.compiler.io.Logger;
 import pascal.netx.compiler.model.circuit.Utils;
+import pascal.netx.compiler.model.circuit.cdc.DomainId;
 import pascal.netx.compiler.model.circuit.scope.PackageScope;
 import pascal.netx.compiler.model.circuit.signal.*;
 import pascal.netx.compiler.utils.TypeCheckingException;
 import pascal.netx.util.collection.UnionFind;
 import pascal.netx.util.lang.BuiltinComponent;
 
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /** Checks clock/data separation before width inference erases the distinction. */
 public final class ClockTypeChecker extends CircuitAnalysis {
@@ -43,6 +45,11 @@ public final class ClockTypeChecker extends CircuitAnalysis {
 
     @Override
     public void analyze() {
+        check();
+    }
+
+    /** Each clock alias refers to the same declaration, or to a primitive pin on an unnamed net. */
+    public Map<Wire, Clock> check() {
         var aliases = new UnionFind<Signal>();
         pack.forEachSubComponent(scope -> {
             for (var port : scope.getInputs()) {
@@ -60,20 +67,28 @@ public final class ClockTypeChecker extends CircuitAnalysis {
                 }
             }
         });
-        var clocks = new HashSet<Signal>();
+        var clocks = new HashMap<Signal, Clock>();
         for (var signal : aliases.elements()) {
-            if (signal instanceof Clock) {
-                clocks.add(aliases.find(signal));
+            if (signal instanceof Clock clock) {
+                clocks.merge(aliases.find(signal), clock,
+                        (a, b) -> a.getDomain() == DomainId.unresolved() ? b : a);
             }
         }
+        var result = new HashMap<Wire, Clock>();
         for (var signal : aliases.elements()) {
             if (signal instanceof Access(var base, _)
-                    && (base instanceof Clock || aliases.contains(base) && clocks.contains(aliases.find(base)))) {
+                    && (base instanceof Clock || aliases.contains(base) && clocks.containsKey(aliases.find(base)))) {
                 reject(signal);
             }
-            if (clocks.contains(aliases.find(signal)) && !canCarryClock(signal)) {
+            var clock = clocks.get(aliases.find(signal));
+            if (clock == null) {
+                continue;
+            }
+            if (!canCarryClock(signal)) {
                 reject(signal);
             }
+            result.put((Wire) signal, clock);
         }
+        return Map.copyOf(result);
     }
 }

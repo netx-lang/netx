@@ -3,6 +3,7 @@ package pascal.netx.compiler;
 import com.fasterxml.jackson.databind.JsonNode;
 import pascal.netx.compiler.backend.Elaborator;
 import pascal.netx.compiler.backend.analysis.circuit.CircuitAnalysisManager;
+import pascal.netx.compiler.backend.analysis.circuit.cdc.CDCContract;
 import pascal.netx.compiler.io.Configuration;
 import pascal.netx.compiler.io.NxonDumper;
 import pascal.netx.compiler.io.PackageManager;
@@ -21,6 +22,7 @@ public final class NXCompiler {
     private final Configuration config;
     private final PackageManager manager;
     private IndexerManager indexer = new IndexerManager();
+    private CDCContract contract = CDCContract.NONE;
 
     public NXCompiler(Configuration config, PackageManager manager) {
         this.config = config;
@@ -41,10 +43,16 @@ public final class NXCompiler {
         return new NXCompiler(config, manager);
     }
 
+    /** Use library contracts during CDC checking of each elaborated instance. */
+    public NXCompiler withCDCContract(CDCContract contract) {
+        this.contract = java.util.Objects.requireNonNull(contract);
+        return this;
+    }
+
     public void compile() {
         elaborate();
         for (var pack : repo.packages()) {
-            new CircuitAnalysisManager(pack).analyze();
+            new CircuitAnalysisManager(pack).analyze(contract);
         }
     }
 

@@ -25,10 +25,14 @@ public final class AccessChecker extends CircuitAnalysis {
             var baseWidth = ((BitType) base.getType()).width();
             switch (selector) {
                 case BitSelector(var index) -> {
-                    if (check(index, baseWidth)) return;
+                    if (check(index, baseWidth)) {
+                        return;
+                    }
                 }
                 case PartSelector(var start, var end) -> {
-                    if (check(start, baseWidth) && check(end, baseWidth)) return;
+                    if (check(start, baseWidth) && check(end, baseWidth)) {
+                        return;
+                    }
                 }
             }
             Logger.error(base.getSourceLoc(), "Invalid access to {}{}", base, selector);

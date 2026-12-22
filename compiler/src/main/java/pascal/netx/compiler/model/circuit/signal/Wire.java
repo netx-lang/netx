@@ -82,8 +82,12 @@ public sealed class Wire implements Data permits Clock {
 
     @Override
     public boolean equals(Object o) {
-        if (this == o) return true;
-        if (o == null || getClass() != o.getClass()) return false;
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
         Wire wire = (Wire) o;
         return index == wire.index;
     }

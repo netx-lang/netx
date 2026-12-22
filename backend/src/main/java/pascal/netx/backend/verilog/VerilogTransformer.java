@@ -53,9 +53,12 @@ public final class VerilogTransformer extends AbstractNxonTransformer {
     private final Map<WireReference, Integer> wireWidths = new HashMap<>();
     private final Map<WireReference, String> wireLocs = new HashMap<>();
     private final Map<WireReference, String> registerTemps = new HashMap<>();
+    private final String syncModule;
+    private int syncCount;
 
     public VerilogTransformer(NotepadWriter notepad, JsonNode json) {
         super(notepad, json);
+        syncModule = "netx_sync".equals(json.path("design").path("id").asText()) ? "netx_sync_impl" : "netx_sync";
     }
 
     private static String parseWidth(int width) {
@@ -87,6 +90,22 @@ public final class VerilogTransformer extends AbstractNxonTransformer {
         extraAssignments.forEach(notepad::println);
         parseComponent(node, ParseMode.CONNECTION);
         notepad.println("endmodule");
+        if (syncCount > 0) {
+            notepad.newLine();
+            notepad.println("""
+                    module %s #(parameter WIDTH = 1) (
+                      input wire clk,
+                      input wire [WIDTH-1:0] din,
+                      output wire [WIDTH-1:0] dout
+                    );
+                      (* ASYNC_REG = "TRUE" *) reg [WIDTH-1:0] stage1, stage2;
+                      always @(posedge clk) begin
+                        stage1 <= din;
+                        stage2 <= stage1;
+                      end
+                      assign dout = stage2;
+                    endmodule""".formatted(syncModule));
+        }
         notepad.flush();
     }
 
@@ -253,8 +272,9 @@ public final class VerilogTransformer extends AbstractNxonTransformer {
                 case BUILTIN -> {
                     var builtin = BuiltinComponent.of(sub.get("id").textValue());
                     if (builtin == BuiltinComponent.REGISTER || builtin == BuiltinComponent.ASYNC_REGISTER) {
-                        var ref = ((WireReference) Reference.from(sub.get("output").get(0).textValue())).withoutSelector();
-                        declareRegisterTemp(ref);
+                        var ref = (WireReference) Reference.from(sub.get("output").get(0).textValue());
+                        var temp = declareRegisterTemp(ref.withoutSelector());
+                        extraAssignments.add("assign %s = %s%s;".formatted(ref.dump(), temp, ref.selector()));
                     }
                     collectRegisterTemps(sub);
                 }
@@ -302,10 +322,18 @@ public final class VerilogTransformer extends AbstractNxonTransformer {
             switch (builtin) {
                 case REGISTER -> parseRegister(node, input);
                 case ASYNC_REGISTER -> parseAsyncRegister(node, input);
+                case SYNC -> parseSync(node, input);
                 default -> parseCombinational(builtin, output, input);
             }
             notepad.println(" // %s".formatted(node.get("loc").textValue()));
         }
+    }
+
+    private void parseSync(JsonNode node, List<String> input) {
+        var out = (WireReference) Reference.from(node.get("output").get(0).textValue());
+        int width = out.hasSelector() ? parseSelectorWidth(out.selector()) : wireWidths.get(out);
+        notepad.print("%s #(.WIDTH(%d)) __sync_%d (.clk(%s), .din(%s), .dout(%s));"
+                .formatted(syncModule, width, syncCount++, input.get(0), input.get(1), out.dump()));
     }
 
     private void parseRegister(JsonNode node, List<String> input) {
@@ -334,7 +362,7 @@ public final class VerilogTransformer extends AbstractNxonTransformer {
 
     private String registerTargetOf(String target) {
         var ref = (WireReference) Reference.from(target);
-        return declareRegisterTemp(ref.withoutSelector()) + ref.selector();
+        return registerTemps.get(ref.withoutSelector()) + ref.selector();
     }
 
     private String declareRegisterTemp(WireReference ref) {
@@ -349,7 +377,6 @@ public final class VerilogTransformer extends AbstractNxonTransformer {
                     ? " // %s".formatted(key.dump())
                     : " // %s (%s)".formatted(key.dump(), loc);
             registerDeclarations.add("reg %s%s;%s".formatted(parseWidth(width), tempReg, comment));
-            extraAssignments.add("assign %s = %s;".formatted(key.dump(), tempReg));
             return tempReg;
         });
     }

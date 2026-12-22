@@ -25,7 +25,7 @@ public sealed class Component extends AbstractVertex permits ReadSelect, Registe
     }
 
     public enum Label {
-        REGISTER, ASYNC_REGISTER,
+        REGISTER, ASYNC_REGISTER, SYNC,
         CAST, UCAST, TO, AS_CLK, AS_BIT,
         CONCAT, SELECT,
         OR, NOT, AND, XOR, NOR, NAND, XNOR,

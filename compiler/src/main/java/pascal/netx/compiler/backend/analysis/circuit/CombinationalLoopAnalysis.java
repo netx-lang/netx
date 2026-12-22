@@ -33,7 +33,9 @@ public final class CombinationalLoopAnalysis extends CircuitAnalysis {
     }
 
     private void analyze(ComponentScope scope) {
-        if (!scope.isBuiltin() || !scope.asBuiltin().isCombinational() || wiring(scope)) return;
+        if (!scope.isBuiltin() || !scope.asBuiltin().isCombinational() || wiring(scope)) {
+            return;
+        }
         var inputs = collectVertices(scope.getInputs());
         var outputs = collectVertices(scope.getOutputs());
         for (var source : inputs) {

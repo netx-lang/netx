@@ -409,6 +409,20 @@ class AnalysisTest {
     }
 
     @Test
+    void testMissingDriver() {
+        var code = """
+                component top : [clk, a] -> y {
+                    wire clk of clock; wire a, y of bit(1); wire x of bit(2);
+                    x[0] <> a;
+                    y <> SYNC <> [clk, x[1]];
+                }
+                """;
+        var error = assertThrows(TypeCheckingException.class, () -> compileSingleComponent(code));
+        assertTrue(error.getMessage().contains("undriven"));
+        assertDoesNotThrow(() -> compileSingleComponent(code.replace("clk, x[1]", "clk, x[0]")));
+    }
+
+    @Test
     void testMultipleDrivers() {
         var code = """
                 component top : a -> y {
@@ -437,6 +451,21 @@ class AnalysisTest {
         assertDoesNotThrow(() -> compileSingleComponent(code.formatted(1)));
         var error = assertThrows(TypeCheckingException.class, () -> compileSingleComponent(code.formatted(0)));
         assertTrue(error.getMessage().contains("defines its input"));
+    }
+
+    @Test
+    void testCombinationalSelfLoop() {
+        var code = """
+                component top : [clk, a] -> y {
+                    wire clk of clock; wire x, a, y of bit(1);
+                    x <> AND <> [a, x];
+                    y <> SYNC <> [clk, x];
+                }
+                """;
+        // The combinational cycle must be diagnosed before CDC checks the glitchy input.
+        assertThrows(CompileCancellationException.class, () -> compileSingleComponent(code));
+        assertThrows(CompileCancellationException.class,
+                () -> compileSingleComponent(code.replace("AND <> [a, x]", "NOT <> x")));
     }
 
     @Test

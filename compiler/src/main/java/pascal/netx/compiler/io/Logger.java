@@ -53,7 +53,7 @@ public final class Logger {
     }
 
     public static void error(SourceLoc loc, String message, Object... args) {
-        log(logger::error, loc, message, args);
+        log(logger::error, loc, "\t", message, args);
         getInstance().stack.clear();
         getInstance().sourceLocStack.clear();
     }
@@ -63,7 +63,7 @@ public final class Logger {
     }
 
     public static void warn(SourceLoc loc, String message, Object... args) {
-        log(logger::warn, loc, message, args);
+        log(logger::warn, loc, message.contains("\n") ? "" : "\t", message, args);
     }
 
     public static void info(String message, Object... args) {
@@ -71,22 +71,22 @@ public final class Logger {
     }
 
     public static void info(SourceLoc loc, String message, Object... args) {
-        log(logger::info, loc, message, args);
+        log(logger::info, loc, "\t", message, args);
     }
 
     public static void print(String message, Object... args) {
         logger.info(message, args);
     }
 
-    private static void log(LogFunction logFunc, SourceLoc loc, String message, Object... args) {
+    private static void log(LogFunction logFunc, SourceLoc loc, String indent, String message, Object... args) {
         var sb = new StringBuilder();
         if (!loc.isNone()) {
             sb.append(loc).append(": ").append('\n');
         }
-        sb.append('\t').append(message).append('\n');
+        sb.append(indent).append(message).append('\n');
 
         for (var entry : INSTANCE.stack.reversed()) {
-            sb.append("\tin ").append(entry).append('\n');
+            sb.append(indent).append("in ").append(entry).append('\n');
         }
         logFunc.log(sb.toString(), args);
     }

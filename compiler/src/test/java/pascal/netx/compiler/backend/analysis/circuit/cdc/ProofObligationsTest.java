@@ -1,0 +1,427 @@
+package pascal.netx.compiler.backend.analysis.circuit.cdc;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import pascal.netx.compiler.NXCompiler;
+import pascal.netx.compiler.backend.analysis.circuit.cdc.ProofObligations.Pending;
+import pascal.netx.compiler.io.Configuration;
+import pascal.netx.compiler.io.NXBuilder;
+import pascal.netx.compiler.model.circuit.signal.Wire;
+import pascal.netx.compiler.utils.TypeCheckingException;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ProofObligationsTest {
+    private static NXCompiler compiler(String code) {
+        return NXBuilder.from(Configuration.asDefault()).load("application cdc;\n" + code);
+    }
+
+    private static List<Pending> pending(String code, CDCContract contract) {
+        return CDCAnalysisTest.analysis(compiler(code)).check(contract);
+    }
+
+    private static Pending single(List<Pending> bounds) {
+        assertEquals(1, bounds.size());
+        return bounds.getFirst();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"x", "TO <> x", "x[0]"})
+    void testAliasDivergence(String copy) {
+        var code = """
+                component top : [clk, x] -> [p, q] {
+                    wire clk of clock(B);
+                    wire x, p, q of bit(1);
+                    p <> SYNC <> [clk, x];
+                    q <> SYNC <> [clk, %s];
+                }
+                """.formatted(copy);
+        var error = assertThrows(TypeCheckingException.class, () -> compiler(code).withCDCContract((scope, bounds) ->
+                bounds.guarantee(scope.getInputs().getFirst(), scope.getInputs().getLast())).compile());
+        assertTrue(error.getMessage().contains("divergence in cdc::B: x"), error.getMessage());
+        assertTrue(error.getMessage().contains("test.nx:5:"));
+        assertTrue(error.getMessage().contains("test.nx:6:"));
+    }
+
+    @Test
+    void testSingleBitReads() {
+        assertEquals(List.of(), pending("""
+                component top : [a, b, x] -> [p, q] {
+                    wire a of clock(A); wire b of clock(B);
+                    wire x, p, q of bit(1);
+                    p <> SYNC <> [a, x];
+                    q <> SYNC <> [b, x];
+                }
+                """, CDCContract.NONE));
+    }
+
+    @Test
+    void testSliceOverlap() {
+        var error = assertThrows(TypeCheckingException.class, () -> compiler("""
+                component top : [clk, x] -> [p, q] {
+                    wire clk of clock(B);
+                    wire x, p of bit(4);
+                    wire q of bit(1);
+                    p <> SYNC <> [clk, x];
+                    q <> SYNC <> [clk, x[2]];
+                }
+                """).compile());
+        assertTrue(error.getMessage().contains("x[2]"));
+    }
+
+    private static final String SLICES = """
+            component top : [clk, x] -> [p, q] {
+                wire clk of clock(B);
+                wire x of bit(4);
+                wire p, q of bit(1);
+                auto copy <> TO <> x[3:1];
+                p <> SYNC <> [clk, copy[1]];
+                q <> SYNC <> [clk, copy[0]];
+            }
+            """;
+
+    @Test
+    void testSliceGuarantee() {
+        var analysis = CDCAnalysisTest.analysis(compiler(SLICES));
+        var bound = single(analysis.check(CDCContract.NONE));
+        assertEquals(1, bound.sources().size());
+        assertEquals("x[2:1] at test.nx:4:9", new CDCDiagnostics(analysis.circuit).describe(bound.sources()));
+        assertTrue(pending(SLICES, (scope, bounds) ->
+                bounds.guarantee(scope.getInputs().getFirst(), scope.getInputs().getLast())).isEmpty());
+    }
+
+    @Test
+    void testPartialGuarantees() {
+        var result = pending("""
+                component top : [a, b, x, y] -> [p, q] {
+                    wire a of clock(A); wire b of clock(B);
+                    joint { wire x, y of bit(1); }
+                    wire p, q of bit(1);
+                    p <> SYNC <> [b, x];
+                    q <> SYNC <> [b, y];
+                }
+                """, (scope, bounds) -> {
+            var in = scope.getInputs();
+            bounds.guarantee(in.get(0), in.get(2), in.get(3));
+            bounds.guarantee(in.get(1), in.get(2));
+            bounds.guarantee(in.get(1), in.get(3));
+        });
+        assertEquals(List.of("x", "y"), single(result).sources().stream()
+                .map(source -> source.slice().wire().getIdentifier().name()).sorted().toList());
+    }
+
+    @Test
+    void testContractPorts() {
+        var code = """
+                interface Pair : [v, d] { wire v of bit(1); wire d of bit(3); }
+                component top : [clk, a, p] -> y {
+                    wire clk of clock(B);
+                    wire a[2] of bit(2);
+                    bundle p of Pair;
+                    wire y of bit(3);
+                    y <> p.d;
+                }
+                """;
+        var bounds = pending(code, (component, contract) -> {
+            if (!component.getIdentifier().name().equals("top")) {
+                return;
+            }
+            var inputs = component.getInputs();
+            assertEquals(List.of("clk", "a[0]", "a[1]", "p.v", "p.d"), inputs.stream()
+                    .map(port -> ((Wire) port).getIdentifier().name()).toList());
+            contract.require(inputs.getFirst(), inputs.getLast());
+        });
+        assertEquals(3, single(bounds).sources().getFirst().slice().width());
+    }
+
+    @Test
+    void testLibraryRequirement() {
+        var result = pending("""
+                component top : [b, x] -> q {
+                    wire b of clock(B);
+                    wire x, q of bit(3);
+                    q <> stage <> [b, x];
+                }
+                component stage : [clk, i] -> o {
+                    wire clk of clock(B);
+                    wire i, o of bit(3);
+                    o <> i;
+                }
+                """, (scope, bounds) -> {
+            if (scope.getIdentifier().name().equals("stage")) {
+                bounds.require(scope.getInputs().getFirst(), scope.getInputs().getLast());
+            }
+        });
+        assertEquals(3, single(result).sources().getFirst().slice().width());
+    }
+
+    @Test
+    void testRegisterDivergence() {
+        var ex = assertThrows(TypeCheckingException.class, () -> compiler("""
+                component top : [a, b, x] -> [p, q] {
+                    wire a of clock(A); wire b of clock(B);
+                    wire x, q of bit(4); wire p of bit(2);
+                    auto u <> REGISTER(true) <> [a, x];
+                    auto v <> REGISTER(true) <> [a, x];
+                    p <> SYNC <> [b, u[1:0]];
+                    q <> SYNC <> [b, v];
+                }
+                """).compile());
+        assertTrue(ex.getMessage().contains("divergence in cdc::B: x[0] (registered on posedge a)"), ex.getMessage());
+    }
+
+    private static final String ASYNC = """
+            component top : [a, b, x, rst, other] -> [p, q] {
+                wire a of clock(A); wire b of clock(B);
+                wire rst, other, x, p, q of bit(1);
+                auto u <> ASYNC_REGISTER(true, true, 0) <> [a, rst, x];
+                auto v <> %s;
+                p <> SYNC <> [b, u];
+                q <> SYNC <> [b, v];
+            }
+            """;
+
+    @Test
+    void testAsyncDivergence() {
+        var code = ASYNC.formatted("ASYNC_REGISTER(true, true, 0) <> [a, TO <> rst, x]");
+        var error = assertThrows(TypeCheckingException.class, () -> compiler(code).compile());
+        assertTrue(error.getMessage().contains("divergence in cdc::B: x"), error.getMessage());
+        assertTrue(error.getMessage().contains("rst"), error.getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "ASYNC_REGISTER(true, true, 0) <> [a, other, x]",
+            "ASYNC_REGISTER(true, false, 0) <> [a, rst, x]",
+            "ASYNC_REGISTER(true, true, 1) <> [a, rst, x]",
+            "ASYNC_REGISTER(false, true, 0) <> [a, rst, x]",
+            "REGISTER(true) <> [a, x]"
+    })
+    void testDistinctStages(String stage) {
+        var bound = single(pending(ASYNC.formatted(stage), CDCContract.NONE));
+        assertEquals(2, bound.sources().size());
+        var first = bound.sources().getFirst();
+        var second = bound.sources().getLast();
+        assertEquals(first.slice(), second.slice());
+        assertNotEquals(first.stages(), second.stages());
+    }
+
+    @Test
+    void testResetSlices() {
+        var code = """
+                component top : [a, b, rst, x] -> [p, q] {
+                    wire a of clock(A); wire b of clock(B);
+                    wire rst, x, p, q of bit(1);
+                    auto u <> ASYNC_REGISTER(true, false, 2'b10) <> [a, rst, CONCAT <> [x, x]];
+                    p <> SYNC <> [b, u[0]];
+                    q <> SYNC <> [b, u[1]];
+                }
+                """;
+        var analysis = CDCAnalysisTest.analysis(compiler(code));
+        var bound = single(analysis.check(CDCContract.NONE));
+        var warning = new CDCDiagnostics(analysis.circuit).warning(bound.reader(), bound.sources());
+        assertTrue(warning.contains("the following wires."), warning);
+        assertFalse(warning.contains("\t"), warning);
+        assertTrue(warning.contains("- x (registered on posedge a with active-low reset rst to 0) at test.nx:4:"));
+        assertTrue(warning.contains("- x (registered on posedge a with active-low reset rst to 1) at test.nx:4:"));
+        var sameReset = code.replace("2'b10", "2'b00");
+        var ex = assertThrows(TypeCheckingException.class, () -> compiler(sameReset).compile());
+        assertTrue(ex.getMessage().contains("divergence"));
+    }
+
+    @Test
+    void testResetConstant() {
+        var code = """
+                component top : [a, b, rst] -> y {
+                    wire a of clock(A); wire b of clock(B);
+                    wire rst of bit(1); wire y of bit(2);
+                    auto u <> ASYNC_REGISTER(true, true, 2'b11) <> [a, rst, 2'b00];
+                    y <> SYNC <> [b, u];
+                }
+                """;
+        assertEquals(2, single(pending(code, CDCContract.NONE)).sources().getFirst().slice().width());
+        assertTrue(pending(code.replace("2'b11", "2'b00"), CDCContract.NONE).isEmpty());
+    }
+
+    @Test
+    void testAsyncFeedback() {
+        var code = """
+                component top : [a, b, rst] -> x {
+                    wire a of clock(A); wire b of clock(B);
+                    wire rst of bit(1); wire x of bit(2);
+                    x <> ASYNC_REGISTER(true, true, 3) <> [a, rst, x];
+                }
+                """;
+        var bound = single(pending(code, (scope, bounds) ->
+                bounds.require(scope.getInputs().get(1), scope.getOutputs().getFirst())));
+        assertEquals(2, bound.sources().getFirst().slice().width());
+    }
+
+    @Test
+    void testContractAndSync() {
+        var code = """
+                component top : [b, x, y] -> q {
+                    wire b of clock(B); wire q of bit(1);
+                    joint { wire x, y of bit(1); }
+                    q <> SYNC <> [b, x];
+                }
+                """;
+        var bound = single(pending(code, (scope, bounds) ->
+                bounds.require(scope.getInputs().getFirst(), scope.getInputs().getLast())));
+        assertEquals(2, bound.sources().size());
+        assertTrue(pending(code, (scope, bounds) -> {
+            var in = scope.getInputs();
+            bounds.require(in.getFirst(), in.getLast());
+            bounds.guarantee(in.getFirst(), in.get(1), in.getLast());
+        }).isEmpty());
+    }
+
+    @Test
+    void testClockEdges() {
+        var result = pending("""
+                component top : [a, b, x] -> [p, q, r] {
+                    wire a of clock(A); wire b of clock(B);
+                    wire x, r of bit(4);
+                    wire p, q of bit(2);
+                    auto u <> REGISTER(true) <> [a, x];
+                    auto v <> REGISTER(true) <> [a, x];
+                    auto w <> REGISTER(false) <> [a, x];
+                    p <> SYNC <> [b, u[1:0]];
+                    q <> SYNC <> [b, v[3:2]];
+                    r <> SYNC <> [b, w];
+                }
+                """, (scope, bounds) -> bounds.guarantee(scope.getInputs().get(1), scope.getInputs().getLast()));
+        var sources = single(result).sources();
+        assertEquals(2, sources.size());
+        assertTrue(sources.stream().allMatch(source -> source.slice().width() == 4));
+        assertEquals(1, sources.stream().filter(source -> source.stages().getFirst().rising()).count());
+    }
+
+    @Test
+    void testSplitBus() {
+        var code = """
+                component top : [a, b, x] -> y {
+                    wire a of clock(A); wire b of clock(B);
+                    wire x, y of bit(2);
+                    wire hi, lo of bit(1);
+                    auto r <> REGISTER(true) <> [a, x];
+                    [hi, lo] <> SPLIT(2) <> r;
+                    y <> CONCAT <> [SYNC <> [b, hi], SYNC <> [b, lo]];
+                }
+                """;
+        var bound = single(pending(code, CDCContract.NONE));
+        assertEquals(2, bound.sources().getFirst().slice().width());
+        assertTrue(bound.sources().stream().allMatch(source -> source.stages().size() == 1));
+        var error = assertThrows(TypeCheckingException.class, () ->
+                compiler(code.replace("[b, lo]", "[b, r[1]]")).compile());
+        assertTrue(error.getMessage().contains("divergence in cdc::B: x[1] (registered on posedge a)"), error.getMessage());
+    }
+
+    @Test
+    void testPipelineSkew() {
+        var code = """
+                component top : [a, b, x] -> [p, q] {
+                    wire a of clock(A); wire b of clock(B);
+                    wire x of bit(2); wire p, q of bit(1);
+                    auto r <> REGISTER(true) <> [a, x];
+                    p <> stage <> [a, b, r[0]];
+                    q <> stage <> [a, b, %s];
+                }
+                component stage : [src, dst, i] -> o {
+                    wire src of clock(A); wire dst of clock(B);
+                    wire i, o of bit(1);
+                    o <> SYNC <> [dst, REGISTER(true) <> [src, i]];
+                }
+                """;
+        var skew = code.formatted("REGISTER(true) <> [a, r[1]]");
+        var error = assertThrows(TypeCheckingException.class, () -> compiler(skew).compile());
+        assertTrue(error.getMessage().contains("register count"), error.getMessage());
+        assertTrue(error.getMessage().contains("cdc::B"));
+        var aligned = single(pending(code.formatted("r[1]"), CDCContract.NONE));
+        assertEquals(2, aligned.sources().getFirst().slice().width());
+        assertTrue(aligned.sources().stream().allMatch(source -> source.stages().size() == 2));
+    }
+
+    @Test
+    void testDomainReturn() {
+        var code = """
+                component top : [a, b, c, x] -> y {
+                    wire a of clock(A); wire b of clock(B); wire c of clock(C);
+                    wire x, y of bit(2);
+                    auto r <> REGISTER(true) <> [a, x];
+                    auto s <> SYNC <> [b, r];
+                    auto t <> SYNC <> [c, s];
+                    y <> SYNC <> [b, t];
+                }
+                """;
+        var result = pending(code, CDCContract.NONE);
+        assertEquals(List.of("cdc::B", "cdc::B", "cdc::C"),
+                result.stream().map(bound -> bound.reader().toString()).sorted().toList());
+        assertEquals(List.of(0, 0, 1), result.stream()
+                .map(bound -> bound.sources().getFirst().stages().size()).sorted().toList());
+    }
+
+    @Test
+    void testRepackedBus() {
+        var code = """
+                component top : [clk, x] -> y {
+                    wire clk of clock(B);
+                    wire x of bit(4); wire y of bit(3);
+                    auto packed <> CONCAT <> [x[1:0], x[3:2]];
+                    y <> SYNC <> [clk, packed[2:0]];
+                }
+                """;
+        var bound = single(pending(code, CDCContract.NONE));
+        assertEquals(List.of(0, 2, 3), bound.sources().stream()
+                .map(SourceTracer.Source::slice)
+                .flatMapToInt(slice -> java.util.stream.IntStream.range(slice.lo(), slice.end())).boxed().toList());
+    }
+
+    @Test
+    void testRegisteredConstant() {
+        var code = """
+                component top : [a, b] -> p {
+                    wire a of clock(A); wire b of clock(B);
+                    wire p of bit(2);
+                    p <> SYNC <> [b, %s];
+                }
+                """;
+        var ones = code.formatted("REGISTER(true) <> [a, 2'b11]");
+        var bound = single(pending(ones, CDCContract.NONE));
+        assertEquals(2, bound.sources().getFirst().slice().width());
+        assertTrue(bound.sources().stream().allMatch(source -> source.stages().size() == 1));
+        assertTrue(pending(ones.replace("2'b11", "2'b01"), CDCContract.NONE).isEmpty());
+        assertTrue(pending(code.formatted("2'b11"), CDCContract.NONE).isEmpty());
+    }
+
+    @Test
+    void testWideBus() {
+        var code = """
+                component top : [clk, x] -> y {
+                    wire clk of clock(B);
+                    wire x, y of bit(65536);
+                    y <> SYNC <> [clk, TO <> x];
+                }
+                """;
+        var sources = single(pending(code, CDCContract.NONE)).sources();
+        assertEquals(1, sources.size());
+        assertEquals(65536, sources.getFirst().slice().width());
+    }
+
+    @Test
+    void testSignExtension() {
+        var code = """
+                component top : [clk, x] -> y {
+                    wire clk of clock(B);
+                    wire x of bit(1); wire y of bit(4);
+                    y <> SYNC <> [clk, %s(4) <> x];
+                }
+                """;
+        assertTrue(pending(code.formatted("UCAST"), CDCContract.NONE).isEmpty());
+        var error = assertThrows(TypeCheckingException.class, () -> compiler(code.formatted("CAST")).compile());
+        assertTrue(error.getMessage().contains("divergence in cdc::B: x"), error.getMessage());
+    }
+}

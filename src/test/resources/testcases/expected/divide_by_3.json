@@ -1,5 +1,5 @@
 {
-  "total": 8,
+  "total": 9,
   "top_input": ["clk"],
   "top_output": ["clk_3"],
   "design": {
@@ -10,56 +10,65 @@
     "output": ["clk_3@1"],
     "members": [
       {"type": "clock", "id": "clk@0", "loc": "divide_by_3.nx:2:9"},
-      {"type": "clock", "id": "clk_3@1", "loc": "divide_by_3.nx:2:14"},
-      {"type": "wire", "width": 1, "id": "a@2", "loc": "divide_by_3.nx:3:9"},
-      {"type": "wire", "width": 1, "id": "b@3", "loc": "divide_by_3.nx:3:12"},
-      {"type": "wire", "width": 1, "id": "c@4", "loc": "divide_by_3.nx:3:15"},
+      {"type": "clock", "id": "clk_3@1", "loc": "divide_by_3.nx:3:9"},
+      {"type": "wire", "width": 1, "id": "a@2", "loc": "divide_by_3.nx:4:9"},
+      {"type": "wire", "width": 1, "id": "b@3", "loc": "divide_by_3.nx:4:12"},
+      {"type": "wire", "width": 1, "id": "c@4", "loc": "divide_by_3.nx:4:15"},
       {
-        "type": "builtin", "id": "NOT", "loc": "divide_by_3.nx:8:28",
+        "type": "builtin", "id": "NOT", "loc": "divide_by_3.nx:9:28",
         "input": ["a@2"],
         "output": ["$o@5"],
         "members": [
-          {"type": "wire", "width": 1, "id": "$o@5", "loc": "divide_by_3.nx:8:28"}
+          {"type": "wire", "width": 1, "id": "$o@5", "loc": "divide_by_3.nx:9:28"}
         ]
       },
       {
-        "type": "builtin", "id": "NOT", "loc": "divide_by_3.nx:8:38",
+        "type": "builtin", "id": "NOT", "loc": "divide_by_3.nx:9:38",
         "input": ["b@3"],
         "output": ["$o@6"],
         "members": [
-          {"type": "wire", "width": 1, "id": "$o@6", "loc": "divide_by_3.nx:8:38"}
+          {"type": "wire", "width": 1, "id": "$o@6", "loc": "divide_by_3.nx:9:38"}
         ]
       },
       {
-        "type": "builtin", "id": "AND", "loc": "divide_by_3.nx:8:20",
+        "type": "builtin", "id": "AND", "loc": "divide_by_3.nx:9:20",
         "input": ["$o@5", "$o@6"],
         "output": ["$o@7"],
         "members": [
-          {"type": "wire", "width": 1, "id": "$o@7", "loc": "divide_by_3.nx:8:20"}
+          {"type": "wire", "width": 1, "id": "$o@7", "loc": "divide_by_3.nx:9:20"}
         ]
       },
       {
-        "type": "builtin", "id": "REGISTER", "loc": "divide_by_3.nx:5:29",
+        "type": "builtin", "id": "REGISTER", "loc": "divide_by_3.nx:6:29",
         "input": ["clk@0", "$o@7"],
         "output": ["a@2"],
         "attribute": {"pos_edge": "true"}
       },
       {
-        "type": "builtin", "id": "REGISTER", "loc": "divide_by_3.nx:5:29",
+        "type": "builtin", "id": "REGISTER", "loc": "divide_by_3.nx:6:29",
         "input": ["clk@0", "a@2"],
         "output": ["b@3"],
         "attribute": {"pos_edge": "true"}
       },
       {
-        "type": "builtin", "id": "REGISTER", "loc": "divide_by_3.nx:5:29",
+        "type": "builtin", "id": "REGISTER", "loc": "divide_by_3.nx:6:29",
         "input": ["clk@0", "b@3"],
         "output": ["c@4"],
         "attribute": {"pos_edge": "false"}
       },
       {
-        "type": "builtin", "id": "OR", "loc": "divide_by_3.nx:11:13",
+        "type": "builtin", "id": "OR", "loc": "divide_by_3.nx:12:34",
         "input": ["b@3", "c@4"],
-        "output": ["clk_3@1"]
+        "output": ["$o@8"],
+        "members": [
+          {"type": "wire", "width": 1, "id": "$o@8", "loc": "divide_by_3.nx:12:34"}
+        ]
+      },
+      {
+        "type": "builtin", "id": "REGISTER", "loc": "divide_by_3.nx:6:29",
+        "input": ["clk@0", "$o@8"],
+        "output": ["clk_3@1"],
+        "attribute": {"pos_edge": "true"}
       }
     ]
   }

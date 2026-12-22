@@ -27,7 +27,9 @@ public sealed interface DomainId permits DomainId.Global, DomainId.Nominal, Doma
 
     record Nominal(Identifier packageId, String name) implements DomainId {
         public Nominal {
-            if (packageId == null || name == null) throw new IllegalArgumentException();
+            if (packageId == null || name == null) {
+                throw new IllegalArgumentException();
+            }
         }
 
         @Override

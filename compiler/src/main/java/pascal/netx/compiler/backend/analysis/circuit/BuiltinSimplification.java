@@ -188,7 +188,9 @@ final class BuiltinSimplification extends CircuitAnalysis {
         for (var dummy : dummies.representatives()) {
             var lhsList = dummyToLhs.get(dummy);
             var rhsList = dummyToRhs.get(dummy);
-            if (lhsList == null || rhsList == null) continue;
+            if (lhsList == null || rhsList == null) {
+                continue;
+            }
             for (var lhs : lhsList) {
                 for (var rhs : rhsList) {
                     aliases.derive(scope, lhs, rhs);
@@ -203,9 +205,15 @@ final class BuiltinSimplification extends CircuitAnalysis {
         for (var alias : scope.getAliases()) {
             boolean dummyLhs = isToDummy(alias.lhs());
             boolean dummyRhs = isToDummy(alias.rhs());
-            if (dummyLhs) dummies.add(alias.lhs());
-            if (dummyRhs) dummies.add(alias.rhs());
-            if (dummyLhs && dummyRhs) dummies.union(alias.lhs(), alias.rhs());
+            if (dummyLhs) {
+                dummies.add(alias.lhs());
+            }
+            if (dummyRhs) {
+                dummies.add(alias.rhs());
+            }
+            if (dummyLhs && dummyRhs) {
+                dummies.union(alias.lhs(), alias.rhs());
+            }
         }
         return dummies;
     }

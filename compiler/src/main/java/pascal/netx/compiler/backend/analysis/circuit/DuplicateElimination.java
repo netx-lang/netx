@@ -78,12 +78,18 @@ final class DuplicateElimination extends CircuitAnalysis {
 
     private boolean isDuplicated(ComponentScope a, ComponentScope b) {
         if (!a.getIdentifier().equals(b.getIdentifier()) || !hasSameAttribute(a, b)
-                || !a.getInputs().equals(b.getInputs())) return false;
+                || !a.getInputs().equals(b.getInputs())) {
+            return false;
+        }
         var left = a.getOutputs();
         var right = b.getOutputs();
-        if (left.size() != right.size()) return false;
+        if (left.size() != right.size()) {
+            return false;
+        }
         for (int i = 0; i < left.size(); i++) {
-            if (!left.get(i).getType().equals(right.get(i).getType())) return false;
+            if (!left.get(i).getType().equals(right.get(i).getType())) {
+                return false;
+            }
         }
         return true;
     }

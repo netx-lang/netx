@@ -52,7 +52,8 @@ public final class WireTypeInference extends CircuitAnalysis {
             case OR, NOT, AND, XOR, NOR, NAND, XNOR, ADD, SUB, MUL, DIV, MOD -> addAllEqualConstraints(component);
             case SGE, SGT, SLE, SLT, UGE, UGT, ULE, ULT, EQ, NE -> addInputEqualConstraints(component);
             case CONCAT -> addConstraintForConcat(component);
-            case REGISTER -> addContainsForRegister(component);
+            case REGISTER, SYNC -> addContainsForRegister(component);
+            case ASYNC_REGISTER -> addContainsForAsyncRegister(component);
             case AS_CLK, AS_BIT -> { }
         }
     }
@@ -80,6 +81,11 @@ public final class WireTypeInference extends CircuitAnalysis {
         addConstraint(new EqualTypeConstraint(
                 component.getInputs().get(1),
                 component.getOutputs().getFirst()));
+    }
+
+    private void addContainsForAsyncRegister(ComponentScope component) {
+        addConstraint(new ClockConstraint(component.getInputs().get(0)));
+        addConstraint(new EqualTypeConstraint(component.getInputs().get(2), component.getOutputs().getFirst()));
     }
 
     private void addConstraintForConcat(ComponentScope component) {

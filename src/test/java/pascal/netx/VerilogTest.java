@@ -12,10 +12,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class VerilogTest {
-    private static final boolean GENERATE_EXPECTED = true;
+    private static final boolean GENERATE_EXPECTED = false;
     private static final Path TEST_DIR = Path.of("src/test/resources/testcases/");
     private static final Path EXPECTED_DIR = Path.of("src/test/resources/testcases/verilog/");
 
@@ -73,6 +74,51 @@ public class VerilogTest {
         var notepad = NotepadWriter.strOut();
         new VerilogTransformer(notepad, design).parse();
         assertTrue(notepad.toString().contains("always @(posedge _0) __reg__2[3] <= _1;"));
+    }
+
+    @Test
+    void testMixedDrivers() {
+        var design = NXBuilder.from(Configuration.asDefault()).load("""
+                application cdc;
+                component top : [clk, x, z] -> p {
+                    wire clk of clock(B);
+                    wire x, z of bit(1);
+                    wire p of bit(2);
+                    p[0] <> SYNC <> [clk, x];
+                    p[1] <> REGISTER(true) <> [clk, z];
+                }
+                """).compileAndDump();
+        var notepad = NotepadWriter.strOut();
+        new VerilogTransformer(notepad, design).parse();
+        var rtl = notepad.toString();
+        assertTrue(rtl.contains(".dout(_3[0])"));
+        assertTrue(rtl.contains("assign _3[1] = __reg__3[1];"));
+        assertFalse(rtl.contains("assign _3 = "));
+    }
+
+    @Test
+    void testSyncPrimitive() {
+        var design = NXBuilder.from(Configuration.asDefault()).load("""
+                application cdc;
+                component top : [clk, din] -> [dout, flag] {
+                    wire clk of clock(B);
+                    wire din of bit(5);
+                    wire dout of bit(4);
+                    wire flag of bit(1);
+                    dout <> SYNC <> [clk, din[4:1]];
+                    flag <> SYNC <> [clk, din[0]];
+                }
+                """).compileAndDump();
+        var notepad = NotepadWriter.strOut();
+        new VerilogTransformer(notepad, design).parse();
+        var rtl = notepad.toString();
+        assertTrue(rtl.contains("netx_sync #(.WIDTH(4)) __sync_0 (.clk(_0), .din(_1[4:1]), .dout(_2));"));
+        assertTrue(rtl.contains("netx_sync #(.WIDTH(1)) __sync_1 (.clk(_0), .din(_1[0]), .dout(_3));"));
+        assertEquals(1, rtl.lines().filter(line -> line.startsWith("module netx_sync ")).count());
+        assertTrue(rtl.contains("always @(posedge clk)"));
+        assertTrue(rtl.contains("stage1 <= din;"));
+        assertTrue(rtl.contains("stage2 <= stage1;"));
+        assertTrue(rtl.contains("assign dout = stage2;"));
     }
 
     private static void test(String other) throws IOException {
