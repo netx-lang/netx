@@ -4,4 +4,8 @@ public class TypeCheckingException extends RuntimeException {
     public TypeCheckingException() {
         super();
     }
+
+    public TypeCheckingException(String message) {
+        super(message);
+    }
 }

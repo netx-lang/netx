@@ -10,6 +10,7 @@ import pascal.netx.compiler.utils.CompileCancellationException;
 import pascal.netx.compiler.utils.TypeCheckingException;
 
 import java.io.IOException;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static pascal.netx.test.TestUtils.*;
@@ -29,7 +30,7 @@ class AnalysisTest {
     @Test
     void testDataTypeInference() {
         var expected = """
-                component top {
+                component top : [clk, a, b] -> [x, c] {
                     wire clk of clock();
                     wire a of bit(4);
                     wire b of bit(4);
@@ -40,7 +41,7 @@ class AnalysisTest {
                 }
                 """;
         var actual = """
-                component top {
+                component top : [clk, a, b] -> [x, c] {
                     wire clk of clock();
                     wire a of bit(4);
                     wire b of bit(4);
@@ -60,7 +61,7 @@ class AnalysisTest {
     @Test
     void testNestedDataTypeInference() {
         var code = """
-                component top {
+                component top : a -> b {
                     wire a of bit(3);
                     auto b <> sub <> a;
                 }
@@ -82,7 +83,7 @@ class AnalysisTest {
     @Test
     void testTransitiveDataTypeInference() {
         var expected = """
-                component top {
+                component top : [a, b, c, d] -> z {
                     wire a of bit(4);
                     wire b of bit(4);
                     wire c of bit(4);
@@ -96,7 +97,7 @@ class AnalysisTest {
                 }
                 """;
         var actual = """
-                component top {
+                component top : [a, b, c, d] -> z {
                     wire a of bit(4);
                     wire b of bit(4);
                     wire c of bit(4);
@@ -408,9 +409,40 @@ class AnalysisTest {
     }
 
     @Test
+    void testMultipleDrivers() {
+        var code = """
+                component top : a -> y {
+                    wire a, x, y of bit(4);
+                    x[2:0] <> a[2:0];
+                    %s
+                    y <> x;
+                }
+                """;
+        for (var overlap : List.of("x <> a;", "x[3:2] <> a[3:2];", "x[1] <> a[1];")) {
+            var error = assertThrows(TypeCheckingException.class, () -> compileSingleComponent(code.formatted(overlap)));
+            assertTrue(error.getMessage().contains("multiple drivers"), error.getMessage());
+        }
+        assertDoesNotThrow(() -> compileSingleComponent(code.formatted("x[3] <> a[3];")));
+    }
+
+    @Test
+    void testInputProjection() {
+        var code = """
+                component top : x[0] -> y {
+                    wire x of bit(2); wire y of bit(1);
+                    x[%d] <> 1'b1;
+                    y <> x[0];
+                }
+                """;
+        assertDoesNotThrow(() -> compileSingleComponent(code.formatted(1)));
+        var error = assertThrows(TypeCheckingException.class, () -> compileSingleComponent(code.formatted(0)));
+        assertTrue(error.getMessage().contains("defines its input"));
+    }
+
+    @Test
     void testCombinationalLoop() {
         var code = """
-                component top {
+                component top : b -> d {
                     wire a, b, c, d of bit(1);
                     a <> AND <> [b, c];
                     d <> OR <> [a, b];

@@ -2,7 +2,7 @@ package pascal.netx.compiler;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import pascal.netx.compiler.backend.Elaborator;
-import pascal.netx.compiler.backend.analysis.circuit.*;
+import pascal.netx.compiler.backend.analysis.circuit.CircuitAnalysisManager;
 import pascal.netx.compiler.io.Configuration;
 import pascal.netx.compiler.io.NxonDumper;
 import pascal.netx.compiler.io.PackageManager;
@@ -43,17 +43,9 @@ public final class NXCompiler {
 
     public void compile() {
         elaborate();
-        var manager = new CircuitAnalysisManager(repo);
-        manager.analyze(MetaElimination.class);
         for (var pack : repo.packages()) {
-            new ClockTypeChecker(pack).analyze();
+            new CircuitAnalysisManager(pack).analyze();
         }
-        manager.analyze(WireTypeInference.class);
-        manager.analyze(AccessChecker.class);
-        manager.analyze(CompositionBlaster.class);
-        manager.analyze(IOAnalysis.class);
-        manager.analyze(AliasAnalysis.class);
-        manager.analyze(RedundantElimination.class);
     }
 
     private JsonNode dump(PackageScope scope) {

@@ -1,30 +1,31 @@
 package pascal.netx.compiler.backend.analysis.circuit;
 
-import pascal.netx.compiler.io.Logger;
 import pascal.netx.compiler.model.circuit.scope.PackageScope;
-import pascal.netx.compiler.model.circuit.scope.RepoScope;
-import pascal.netx.util.exception.ShallNotReachHereError;
 
-/**
- * Manages the execution of model analyses across all packages in a repository.
- * This class is responsible for instantiating and running analyses defined by subclasses of ModelAnalysis.
- */
+/** Per-package passes, ordered by the circuit information they consume. */
 public final class CircuitAnalysisManager {
-    private final RepoScope repository;
+    private final PackageScope pack;
+    private final AliasAnalysis aliases;
 
-    public CircuitAnalysisManager(RepoScope repository) {
-        this.repository = repository;
+    public CircuitAnalysisManager(PackageScope pack) {
+        this.pack = pack;
+        aliases = new AliasAnalysis(pack);
     }
 
-    public void analyze(Class<? extends CircuitAnalysis> type) {
-        try {
-            var method = type.getConstructor(PackageScope.class);
-            for (var child : repository.packages()) {
-                method.newInstance(child).analyze();
-            }
-        } catch (ReflectiveOperationException e) {
-            Logger.error("Failed to register analysis: {}", type.getName());
-            throw new ShallNotReachHereError();
-        }
+    public void analyze() {
+        new MetaElimination(pack).analyze();
+        new CompositionBlaster(pack).analyze();
+        new ClockTypeChecker(pack).analyze();
+        new WireTypeInference(pack).analyze();
+        new AccessChecker(pack).analyze();
+        new IOAnalysis(pack).analyze();
+        aliases.analyze();
+        new CombinationalLoopAnalysis(pack, aliases).analyze();
+
+        aliases.rewrite();
+        new DuplicateElimination(pack, aliases).analyze();
+        aliases.resolveRepresentatives();
+        aliases.rewrite();
+        new RedundantElimination(pack).analyze();
     }
 }

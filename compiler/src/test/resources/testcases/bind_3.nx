@@ -1,4 +1,4 @@
-component top {
+component top : data -> [] {
     wire data of bit(4);
     let macro(a, b, c, d) = many_ports <> [a, b, c, d];
 

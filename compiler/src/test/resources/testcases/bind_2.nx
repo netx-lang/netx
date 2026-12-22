@@ -1,4 +1,4 @@
-component test {
+component test : [clk, a, input] -> out {
     wire clk of clock();
     wire a, out of bit(1);
     wire input of bit(3);

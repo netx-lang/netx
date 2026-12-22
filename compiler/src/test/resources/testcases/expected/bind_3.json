@@ -1,15 +1,13 @@
 {
   "total": 3,
-  "top_input": [
-  ],
+  "top_input": [ "data" ],
   "top_output": [
   ],
   "design": {
     "type": "component",
     "id": "top",
     "loc": "bind_3.nx:1:0",
-    "input": [
-    ],
+    "input": [ "data@0" ],
     "output": [
     ],
     "members": [

@@ -94,6 +94,7 @@ class NxonDumperUnitTest {
 
                     t <> AND <> [a, a];
                     x[3] <> t;
+                    x[2:0] <> 3'b000;
                     y <> x;
                     out <> y;
                 }
