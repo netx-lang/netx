@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.Set;
 
 public enum BuiltinComponent {
-    REGISTER, ASYNC_REGISTER,
+    REGISTER, ASYNC_REGISTER, SYNC,
     DUP, SPLIT, TO, AS_CLK, AS_BIT,
     UCAST, CAST, CONCAT,
     OR, NOT, AND, XOR, NOR, NAND, XNOR,
@@ -23,7 +23,7 @@ public enum BuiltinComponent {
     public static final Set<String> VALUES;
 
     public boolean isCombinational() {
-        return this != REGISTER && this != ASYNC_REGISTER;
+        return this != REGISTER && this != ASYNC_REGISTER && this != SYNC;
     }
 
     static {

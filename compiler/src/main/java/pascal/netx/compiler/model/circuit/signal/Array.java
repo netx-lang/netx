@@ -1,6 +1,6 @@
 package pascal.netx.compiler.model.circuit.signal;
 
-import pascal.netx.compiler.NXCompiler;
+import pascal.netx.compiler.IndexerManager;
 import pascal.netx.compiler.model.circuit.scope.ComponentScope;
 import pascal.netx.compiler.model.type.ArrayType;
 import pascal.netx.util.lang.Identifier;
@@ -50,7 +50,7 @@ public final class Array extends Composition {
         private final ArrayType type;
         private final int size;
 
-        public Factory(NXCompiler.WireIndexer indexer, int size, Data.Factory<?> elementFactory) {
+        public Factory(IndexerManager indexer, int size, Data.Factory<?> elementFactory) {
             super(indexer);
             this.size = size;
             this.elementFactory = elementFactory;
@@ -59,7 +59,7 @@ public final class Array extends Composition {
 
         @Override
         public Array create(ComponentScope parent, Identifier id) {
-            var result = new Array(id, type, indexer.next());
+            var result = new Array(id, type, indexer.nextDataIndex());
             for (int i = 0; i < size; i++) {
                 var elementID = Identifier.of(String.format("%s[%d]", id.name(), i))
                         .setSourceLoc(id.getSourceLoc());

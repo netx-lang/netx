@@ -1,6 +1,6 @@
 package pascal.netx.compiler.backend;
 
-import pascal.netx.compiler.NXCompiler;
+import pascal.netx.compiler.IndexerManager;
 import pascal.netx.compiler.io.Logger;
 import pascal.netx.compiler.model.ast.element.DataInstantiationNode;
 import pascal.netx.compiler.model.ast.element.InterfaceNode;
@@ -13,6 +13,7 @@ import pascal.netx.compiler.model.circuit.scope.ComponentScope;
 import pascal.netx.compiler.model.circuit.scope.binding.AttrBindList;
 import pascal.netx.compiler.model.circuit.signal.*;
 import pascal.netx.compiler.model.type.*;
+import pascal.netx.compiler.model.circuit.cdc.DomainId;
 import pascal.netx.compiler.utils.CompileCancellationException;
 import pascal.netx.util.lang.Identifier;
 
@@ -24,7 +25,7 @@ import static pascal.netx.compiler.model.circuit.Utils.compilerOf;
 public final class FactoryCreator {
     private final ComponentScope scope;
     private final Evaluator evaluator;
-    private final NXCompiler.WireIndexer indexer;
+    private final IndexerManager indexer;
 
     public FactoryCreator(ComponentScope scope) {
         this.scope = scope;
@@ -124,9 +125,12 @@ public final class FactoryCreator {
 
     private Clock.Factory createClockFactory(List<ExprNode> arguments) {
         if (arguments.isEmpty()) {
-            return new Clock.Factory(indexer);
+            return new Clock.Factory(indexer, DomainId.global());
+        } else if (arguments.size() == 1 && arguments.getFirst() instanceof IdentifierExpr domain) {
+            return new Clock.Factory(indexer,
+                    DomainId.named(scope.getPackage().getIdentifier(), domain.getIdentifier().name()));
         } else {
-            Logger.error("Unexpected specification for component type clock: {}", arguments);
+            Logger.error("Clock domain must be a single identifier: {}", arguments);
             throw new CompileCancellationException();
         }
     }
@@ -164,7 +168,7 @@ public final class FactoryCreator {
 
     private Data.Factory<?> getFactoryFrom(Data data) {
         return switch (data) {
-            case Clock _ -> new Clock.Factory(indexer);
+            case Clock clock -> new Clock.Factory(indexer, clock.getDomain());
             case Wire wire -> {
                 if (wire.getType() instanceof Hole) {
                     Logger.error("Interface shall not contain auto-typed instance: {}", wire);

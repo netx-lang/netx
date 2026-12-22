@@ -8,6 +8,7 @@ import pascal.netx.compiler.model.ast.expr.qualifier.FilterQualifier;
 import pascal.netx.compiler.model.ast.expr.qualifier.GeneratorQualifier;
 import pascal.netx.compiler.model.ast.expr.qualifier.Qualifier;
 import pascal.netx.compiler.model.circuit.*;
+import pascal.netx.compiler.model.circuit.cdc.JointId;
 import pascal.netx.compiler.model.circuit.expr.*;
 import pascal.netx.compiler.model.circuit.scope.ComponentScope;
 import pascal.netx.compiler.model.circuit.scope.PackageScope;
@@ -38,6 +39,7 @@ public final class Evaluator {
     private final ComponentScope scope;
 
     private EvaluationMode mode = EvaluationMode.COMMON;
+    private JointId declarationGroup;
 
     public Evaluator(ComponentScope component) {
         this.scope = component;
@@ -45,11 +47,20 @@ public final class Evaluator {
     }
 
     public void evaluate(ExprNode node, boolean needDeclareInPlace) {
+        evaluate(node, needDeclareInPlace, null);
+    }
+
+    void evaluate(ExprNode node, boolean needDeclareInPlace, JointId jointGroup) {
         Expr expr;
         if (needDeclareInPlace) {
             mode = EvaluationMode.DECLARE_IN_PLACE;
-            expr = castToCircuitExpr(evaluate(node), node.getSourceLoc());
-            mode = EvaluationMode.COMMON;
+            declarationGroup = jointGroup;
+            try {
+                expr = castToCircuitExpr(evaluate(node), node.getSourceLoc());
+            } finally {
+                mode = EvaluationMode.COMMON;
+                declarationGroup = null;
+            }
         } else {
             expr = castToCircuitExpr(evaluate(node), node.getSourceLoc());
         }
@@ -390,6 +401,7 @@ public final class Evaluator {
     private Entity declareDataInPlace(Identifier id) {
         var factory = new Wire.Factory(new Hole(), compilerOf(pack).getIndexer());
         var data = factory.create(scope, id);
+        data.setDeclaredJointGroup(declarationGroup);
         scope.bind(id, data);
         return data;
     }

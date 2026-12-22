@@ -204,6 +204,7 @@ public final class TreeParser {
             case ComponentInstantiationContext sub -> parseComponentInstantiation(sub);
             case LoopContext sub -> parseLoop(sub);
             case BranchContext sub -> parseBranch(sub);
+            case JointBlockContext sub -> JointNode.of(parseElements(sub.element()));
             case BlockContext sub -> BlockNode.of(parseElements(sub.element()));
             default -> throw new ShallNotReachHereError();
         };

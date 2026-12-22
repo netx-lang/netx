@@ -74,6 +74,14 @@ public interface ASTListener {
         exitDefault(node);
     }
 
+    default void enter(JointNode node) {
+        enterDefault(node);
+    }
+
+    default void exit(JointNode node) {
+        exitDefault(node);
+    }
+
     default void enter(BindingNode node) {
         enterDefault(node);
     }

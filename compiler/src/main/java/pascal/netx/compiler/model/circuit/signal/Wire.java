@@ -1,7 +1,8 @@
 package pascal.netx.compiler.model.circuit.signal;
 
-import pascal.netx.compiler.NXCompiler;
+import pascal.netx.compiler.IndexerManager;
 import pascal.netx.compiler.io.Logger;
+import pascal.netx.compiler.model.circuit.cdc.JointId;
 import pascal.netx.compiler.model.circuit.scope.ComponentScope;
 import pascal.netx.compiler.model.type.BitType;
 import pascal.netx.compiler.model.type.Type;
@@ -16,6 +17,7 @@ public sealed class Wire implements Data permits Clock {
     protected final Identifier id;
     private final int index;
     private Type type;
+    private JointId declaredJointGroup;
 
     private int hashCache = 0;
 
@@ -60,6 +62,14 @@ public sealed class Wire implements Data permits Clock {
         return index;
     }
 
+    public JointId getDeclaredJointGroup() {
+        return declaredJointGroup;
+    }
+
+    public void setDeclaredJointGroup(JointId declaredJointGroup) {
+        this.declaredJointGroup = declaredJointGroup;
+    }
+
     @Override
     public ComponentScope getParent() {
         return parent;
@@ -89,7 +99,7 @@ public sealed class Wire implements Data permits Clock {
     public static class Factory extends Data.Factory<Wire> {
         private final Type type;
 
-        public Factory(Type type, NXCompiler.WireIndexer indexer) {
+        public Factory(Type type, IndexerManager indexer) {
             super(indexer);
             if (type instanceof BitType(int width) && width == 0) {
                 Logger.error("Cannot create a wire with zero width");
@@ -100,7 +110,7 @@ public sealed class Wire implements Data permits Clock {
 
         @Override
         public Wire create(ComponentScope parent, Identifier id) {
-            return new Wire(id, parent, type, indexer.next());
+            return new Wire(id, parent, type, indexer.nextDataIndex());
         }
 
         @Override

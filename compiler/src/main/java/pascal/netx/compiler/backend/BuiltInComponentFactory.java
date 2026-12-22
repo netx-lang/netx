@@ -1,6 +1,6 @@
 package pascal.netx.compiler.backend;
 
-import pascal.netx.compiler.NXCompiler;
+import pascal.netx.compiler.IndexerManager;
 import pascal.netx.compiler.model.circuit.Entities;
 import pascal.netx.compiler.model.circuit.Entity;
 import pascal.netx.compiler.model.circuit.Utils;
@@ -24,7 +24,7 @@ import static pascal.netx.compiler.model.circuit.Entities.requireVectorValue;
 import static pascal.netx.util.lang.BuiltinComponent.REG_CLK_EDGE_ATTR;
 import static pascal.netx.util.lang.BuiltinComponent.TO;
 
-record BuiltInComponentFactory(NXCompiler.WireIndexer indexer) {
+record BuiltInComponentFactory(IndexerManager indexer) {
     private static void moveAttribute(Attributes attr, BuiltinRef ref, String name, int index,
                                       Function<Entity, ? extends Entity> checker) {
         attr.addAttribute(Identifier.of(name), checker.apply(ref.getArgList().get(name, index)));
@@ -57,6 +57,7 @@ record BuiltInComponentFactory(NXCompiler.WireIndexer indexer) {
         return switch (ref.getBuiltin()) {
             case REGISTER -> createRegisterComponent(parent, ref);
             case ASYNC_REGISTER -> createAsyncRegisterComponent(parent, ref);
+            case SYNC -> createSyncComponent(parent, ref);
             case DUP -> createDupComponent(parent, ref);
             case SPLIT -> createSplitComponent(parent, ref);
             case TO -> createIdentityComponent(parent, ref);
@@ -96,6 +97,15 @@ record BuiltInComponentFactory(NXCompiler.WireIndexer indexer) {
         result.setAttributes(attributes);
         result.addInput(newClock(result));
         result.addInput(newWire(result, "rst", BitType.of(1)));
+        result.addInput(newWire(result, "i"));
+        result.addOutput(newWire(result, "o"));
+        return result;
+    }
+
+    private ComponentScope createSyncComponent(Scope parent, BuiltinRef ref) {
+        Utils.requireEqSize(0, ref.getArgList(), "SYNC requires no arguments");
+        var result = instantiate(parent, ref);
+        result.addInput(newClock(result));
         result.addInput(newWire(result, "i"));
         result.addOutput(newWire(result, "o"));
         return result;

@@ -12,6 +12,7 @@ import pascal.netx.compiler.model.circuit.EList;
 import pascal.netx.compiler.model.circuit.Entity;
 import pascal.netx.compiler.model.circuit.Macro;
 import pascal.netx.compiler.model.circuit.Signature;
+import pascal.netx.compiler.model.circuit.cdc.JointId;
 import pascal.netx.compiler.model.circuit.expr.ComponentRef;
 import pascal.netx.compiler.model.circuit.scope.ComponentScope;
 import pascal.netx.compiler.model.circuit.scope.PackageScope;
@@ -21,6 +22,9 @@ import pascal.netx.compiler.model.circuit.scope.binding.IdEntityMap;
 import pascal.netx.compiler.model.circuit.scope.binding.OrderedAttrBindList;
 import pascal.netx.compiler.model.circuit.signal.Array;
 import pascal.netx.compiler.model.circuit.signal.Signal;
+import pascal.netx.compiler.model.circuit.signal.Composition;
+import pascal.netx.compiler.model.circuit.signal.Data;
+import pascal.netx.compiler.model.circuit.signal.Wire;
 import pascal.netx.compiler.utils.CompileCancellationException;
 import pascal.netx.util.lang.Identifier;
 
@@ -37,7 +41,7 @@ import static pascal.netx.compiler.model.circuit.Utils.requireEqSize;
 
 public record Elaborator(PackageScope scope, PackageNode node, Configuration config) {
     public Elaborator(RepoScope repo, PackageNode node, Configuration config) {
-        this(PackageScope.newPackage(repo, node.getSourceLoc()), node, config);
+        this(PackageScope.newPackage(repo, node.getPackageInfo().getIdentifier(), node.getSourceLoc()), node, config);
     }
 
     public PackageScope elaborate() {
@@ -123,6 +127,7 @@ public record Elaborator(PackageScope scope, PackageNode node, Configuration con
     static final class ComponentElaborator {
         private final ComponentScope scope;
         private final Evaluator evaluator;
+        private JointId activeJointGroup;
 
         ComponentElaborator(ComponentScope scope) {
             this.scope = scope;
@@ -180,6 +185,7 @@ public record Elaborator(PackageScope scope, PackageNode node, Configuration con
                 case BranchNode branch -> buildBranch(branch);
                 case BindingNode binding -> buildBinding(binding);
                 case DataInstantiationNode data -> buildData(data);
+                case JointNode joint -> buildJoint(joint);
                 case ComponentInstantiationNode instantiation -> buildComponent(instantiation);
             }
             Logger.exitLoc();
@@ -187,6 +193,16 @@ public record Elaborator(PackageScope scope, PackageNode node, Configuration con
 
         private void buildBlock(BlockNode block) {
             block.getElements().forEach(this::buildElement);
+        }
+
+        private void buildJoint(JointNode joint) {
+            var previous = activeJointGroup;
+            activeJointGroup = compilerOf(scope).getIndexer().nextJointId();
+            try {
+                joint.getElements().forEach(this::buildElement);
+            } finally {
+                activeJointGroup = previous;
+            }
         }
 
         private void buildLoop(LoopNode loop) {
@@ -230,12 +246,24 @@ public record Elaborator(PackageScope scope, PackageNode node, Configuration con
                     }
                 }
                 var id = rest.getIdentifier();
-                scope.bind(id, factory.create(scope, id));
+                var data = factory.create(scope, id);
+                if (activeJointGroup != null) {
+                    markJoint(data, activeJointGroup);
+                }
+                scope.bind(id, data);
+            }
+        }
+
+        private static void markJoint(Data data, JointId group) {
+            switch (data) {
+                case Wire wire -> wire.setDeclaredJointGroup(group);
+                case pascal.netx.compiler.model.circuit.signal.Access access -> access.base().setDeclaredJointGroup(group);
+                case Composition composition -> composition.getElements().forEach(element -> markJoint(element, group));
             }
         }
 
         private void buildComponent(ComponentInstantiationNode instantiation) {
-            evaluator.evaluate(instantiation.getExpr(), instantiation.needDeclareInPlace());
+            evaluator.evaluate(instantiation.getExpr(), instantiation.needDeclareInPlace(), activeJointGroup);
         }
     }
 }

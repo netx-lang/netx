@@ -13,9 +13,6 @@ import pascal.netx.compiler.model.circuit.scope.RepoScope;
 import pascal.netx.compiler.model.circuit.scope.binding.AttrBindList;
 import pascal.netx.util.lang.Identifier;
 
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Supplier;
-
 /**
  * The compiler is responsible for compiling a NetX repository
  */
@@ -23,13 +20,7 @@ public final class NXCompiler {
     private final RepoScope repo;
     private final Configuration config;
     private final PackageManager manager;
-
-    /**
-     * A supplier that generates unique data index.
-     * During compilation, once a datum is instantiated,
-     * it will be assigned with a unique index, which distinguishes it from other data in the repo.
-     */
-    private WireIndexer indexer;
+    private IndexerManager indexer = new IndexerManager();
 
     public NXCompiler(Configuration config, PackageManager manager) {
         this.config = config;
@@ -38,10 +29,9 @@ public final class NXCompiler {
         repo.setManager(manager);
         repo.setCompiler(this);
         manager.setRepo(repo);
-        this.indexer = new WireIndexer(new AtomicInteger(0)::incrementAndGet);
     }
 
-    public WireIndexer getIndexer() {
+    public IndexerManager getIndexer() {
         return indexer;
     }
 
@@ -98,16 +88,7 @@ public final class NXCompiler {
         return manager;
     }
 
-    public record WireIndexer(Supplier<Integer> indexer) {
-        public int next() {
-            return indexer.get();
-        }
-    }
-
-    /**
-     * When the repo is imported in another repo, the compiler would serve as a sub-compiler of the parent repo,
-     * that is, it would inherit the data indexer from the parent compiler.
-     */
+    /** Imported repositories share the parent compiler's numbering. */
     public NXCompiler asSubCompilerOf(NXCompiler parent) {
         this.indexer = parent.indexer;
         return this;

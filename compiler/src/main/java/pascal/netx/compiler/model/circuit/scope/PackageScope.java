@@ -22,16 +22,18 @@ import java.util.function.Consumer;
 public final class PackageScope extends Scope {
     private final PackageDefManager defs;
     private final RepoScope project;
+    private final Identifier identifier;
     private ComponentScope top;
 
-    PackageScope(RepoScope parent) {
+    PackageScope(RepoScope parent, Identifier identifier) {
         super(parent);
         this.project = parent;
+        this.identifier = identifier;
         this.defs = new PackageDefManager();
     }
 
-    public static PackageScope newPackage(RepoScope parent, SourceLoc loc) {
-        var result = new PackageScope(parent);
+    public static PackageScope newPackage(RepoScope parent, Identifier identifier, SourceLoc loc) {
+        var result = new PackageScope(parent, identifier);
         result.setInstantiateLoc(loc);
         return result;
     }
@@ -47,6 +49,10 @@ public final class PackageScope extends Scope {
 
     public ComponentScope getTop() {
         return top;
+    }
+
+    public Identifier getIdentifier() {
+        return identifier;
     }
 
     public RepoScope getProject() {

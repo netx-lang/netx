@@ -1,15 +1,24 @@
 package pascal.netx.compiler.model.circuit.signal;
 
-import pascal.netx.compiler.NXCompiler;
+import pascal.netx.compiler.IndexerManager;
 import pascal.netx.compiler.model.circuit.scope.ComponentScope;
 import pascal.netx.compiler.model.type.BitType;
 import pascal.netx.compiler.model.type.Type;
+import pascal.netx.compiler.model.circuit.cdc.DomainId;
 import pascal.netx.util.exception.ShallNotReachHereError;
 import pascal.netx.util.lang.Identifier;
+import java.util.Objects;
 
 public final class Clock extends Wire {
-    public Clock(Identifier id, ComponentScope parent, int index) {
+    private final DomainId domain;
+
+    public Clock(Identifier id, ComponentScope parent, int index, DomainId domain) {
         super(id, parent, BitType.forClock(), index);
+        this.domain = Objects.requireNonNull(domain);
+    }
+
+    public DomainId getDomain() {
+        return domain;
     }
 
     @Override
@@ -23,14 +32,20 @@ public final class Clock extends Wire {
     }
 
     public static class Factory extends Data.Factory<Clock> {
+        private final DomainId domain;
 
-        public Factory(NXCompiler.WireIndexer indexer) {
+        public Factory(IndexerManager indexer) {
+            this(indexer, DomainId.unresolved());
+        }
+
+        public Factory(IndexerManager indexer, DomainId domain) {
             super(indexer);
+            this.domain = Objects.requireNonNull(domain);
         }
 
         @Override
         public Clock create(ComponentScope parent, Identifier id) {
-            return new Clock(id, parent, indexer.next());
+            return new Clock(id, parent, indexer.nextDataIndex(), domain);
         }
 
         @Override

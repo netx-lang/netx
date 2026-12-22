@@ -5,7 +5,7 @@ import pascal.netx.compiler.model.ast.Locatable;
 import pascal.netx.util.lang.SourceLoc;
 
 public sealed interface ComponentElement extends Locatable
-        permits BindingNode, BlockNode, BranchNode, ComponentInstantiationNode, DataInstantiationNode, LoopNode {
+        permits BindingNode, BlockNode, BranchNode, ComponentInstantiationNode, DataInstantiationNode, JointNode, LoopNode {
     void walk(ASTListener listener);
     SourceLoc getSourceLoc();
 }

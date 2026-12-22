@@ -1,6 +1,6 @@
 package pascal.netx.compiler.model.circuit.signal;
 
-import pascal.netx.compiler.NXCompiler;
+import pascal.netx.compiler.IndexerManager;
 import pascal.netx.compiler.io.Logger;
 import pascal.netx.compiler.model.circuit.Entity;
 import pascal.netx.compiler.model.circuit.scope.ComponentScope;
@@ -66,7 +66,7 @@ public final class Bundle extends Composition {
         private final LinkedHashMap<Identifier, Data.Factory<?>> factories;
         private final InterfaceType type;
 
-        public Factory(Identifier id, NXCompiler.WireIndexer indexer,
+        public Factory(Identifier id, IndexerManager indexer,
                        LinkedHashMap<Identifier, Data.Factory<?>> factories) {
             super(indexer);
             this.factories = factories;
@@ -76,7 +76,7 @@ public final class Bundle extends Composition {
 
         @Override
         public Bundle create(ComponentScope parent, Identifier id) {
-            var result = new Bundle(id, type, indexer.next());
+            var result = new Bundle(id, type, indexer.nextDataIndex());
 
             for (var entry : factories.entrySet()) {
                 Identifier fieldID = entry.getKey();

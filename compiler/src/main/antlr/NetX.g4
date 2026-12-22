@@ -61,6 +61,7 @@ element
     | 'if' cond=expression
       'then' thenBranch=element
       ('else' elseBranch=element)?            # Branch
+    | 'joint' '{' element* '}'                 # JointBlock
     | '{' element* '}'                        # Block
     ;
 
