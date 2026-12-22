@@ -2,9 +2,12 @@ package pascal.netx.compiler.backend.analysis.circuit.cdc;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import pascal.netx.compiler.NXCompiler;
-import pascal.netx.compiler.backend.analysis.circuit.cdc.ProofObligations.Pending;
+import pascal.netx.compiler.backend.analysis.circuit.cdc.Obligation.Condition;
+import pascal.netx.compiler.backend.analysis.circuit.cdc.Obligation.Conditional;
+import pascal.netx.compiler.backend.analysis.circuit.cdc.Obligation.Sync;
 import pascal.netx.compiler.io.Configuration;
 import pascal.netx.compiler.io.NXBuilder;
 import pascal.netx.compiler.model.circuit.signal.Wire;
@@ -19,13 +22,214 @@ class ProofObligationsTest {
         return NXBuilder.from(Configuration.asDefault()).load("application cdc;\n" + code);
     }
 
-    private static List<Pending> pending(String code, CDCContract contract) {
+    private static List<Obligation> pending(String code, CDCContract contract) {
         return CDCAnalysisTest.analysis(compiler(code)).check(contract);
     }
 
-    private static Pending single(List<Pending> bounds) {
+    private static Sync single(List<Obligation> bounds) {
         assertEquals(1, bounds.size());
-        return bounds.getFirst();
+        return assertInstanceOf(Sync.class, bounds.getFirst());
+    }
+
+    private static final String CROSSING = """
+            component top : [a, b, d, e] -> p {
+                wire a of clock(A); wire b of clock(B);
+                wire d, e, p of bit(1);
+                auto x <> REGISTER(true) <> [a, d];
+                auto y <> REGISTER(true) <> [b, e];
+                p <> REGISTER(true) <> [b, %s];
+            }
+            """;
+
+    private static Conditional crossing(String expression) {
+        var bounds = pending(CROSSING.formatted(expression), CDCContract.NONE);
+        assertEquals(1, bounds.size());
+        var result = assertInstanceOf(Conditional.class, bounds.getFirst());
+        assertEquals("cdc::B", result.reader().toString());
+        return result;
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "AND, ALL_HIGH", "NAND, ALL_HIGH", "OR, ALL_LOW", "NOR, ALL_LOW",
+            "XOR, ALWAYS", "XNOR, ALWAYS", "ADD, ALWAYS", "SUB, ALWAYS",
+            "EQ, ALWAYS", "NE, ALWAYS", "ULT, SENSITIVE", "MUL, SENSITIVE",
+            "SHL, SENSITIVE", "LSHR, SENSITIVE", "ASHR, SENSITIVE"
+    })
+    void testConditional(String gate, Condition condition) {
+        for (var pins : List.of("[x, y]", "[y, x]")) {
+            var bound = crossing(gate + " <> " + pins);
+            assertEquals(condition, bound.condition());
+            assertEquals("cdc::A", bound.inputs().get(bound.index()).domain().toString());
+            assertEquals(pins.startsWith("[x") ? 0 : 1, bound.index());
+        }
+    }
+
+    @Test
+    void testNestedGate() {
+        var bound = crossing("OR <> [AND <> [x, y], y]");
+        assertEquals(Condition.ALL_HIGH, bound.condition());
+        assertEquals(0, bound.index());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"a, b", "b, a"})
+    void testSharedControl(String first, String second) {
+        var code = """
+                component top : [a, b, d, s] -> [p, q] {
+                    wire a of clock(A); wire b of clock(B);
+                    wire d, s, p, q of bit(1);
+                    auto x <> REGISTER(true) <> [a, d];
+                    p <> REGISTER(true) <> [%s, AND <> [x, s]];
+                    q <> REGISTER(true) <> [%s, OR <> [x, s]];
+                }
+                """.formatted(first, second);
+        var bounds = pending(code, CDCContract.NONE);
+        assertEquals(2, bounds.size());
+        for (var obligation : bounds) {
+            var bound = assertInstanceOf(Conditional.class, obligation);
+            assertEquals("cdc::B", bound.inputs().get(1).domain().toString());
+        }
+    }
+
+    @Test
+    void testConstantIsNotAClock() {
+        var code = CROSSING.formatted("AND <> [EQ <> [x, 1'b1], y]");
+        var ex = assertThrows(TypeCheckingException.class, () -> pending(code, CDCContract.NONE));
+        assertTrue(ex.getMessage().contains("may glitch"), ex.getMessage());
+    }
+
+    @Test
+    void testSameDomainGate() {
+        var local = CROSSING.formatted("AND <> [x, y]").replace("[a, d]", "[b, d]");
+        assertTrue(pending(local, CDCContract.NONE).isEmpty());
+    }
+
+    @Test
+    void testSharedInput() {
+        var code = """
+                component top : [clk, d, e] -> [p, q] {
+                    wire clk of clock(A);
+                    wire d, e, p, q of bit(1);
+                    p <> REGISTER(true) <> [clk, AND <> [d, e]];
+                    q <> OR <> [d, e];
+                }
+                """;
+        assertTrue(pending(code, CDCContract.NONE).isEmpty());
+    }
+
+    @Test
+    void testRepeatedInput() {
+        var bounds = pending(CROSSING.formatted("AND <> [x, y, x]"), CDCContract.NONE);
+        assertEquals(2, bounds.size());
+        var first = assertInstanceOf(Conditional.class, bounds.getFirst());
+        var last = assertInstanceOf(Conditional.class, bounds.getLast());
+        assertEquals(first.data(), last.data());
+        assertEquals(0, first.index());
+        assertEquals(2, last.index());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"[x, y]", "[x, y, 1'b1]"})
+    void testThirdDomain(String inputs) {
+        var code = """
+                component top : [a, b, c, d, e] -> p {
+                    wire a of clock(A); wire b of clock(B); wire c of clock(C);
+                    wire d, e, p of bit(1);
+                    auto x <> REGISTER(true) <> [a, d];
+                    auto y <> REGISTER(true) <> [b, e];
+                    p <> REGISTER(true) <> [c, AND <> %s];
+                }
+                """.formatted(inputs);
+        var error = assertThrows(TypeCheckingException.class, () -> pending(code, CDCContract.NONE));
+        assertTrue(error.getMessage().contains("output domain cdc::C"), error.getMessage());
+    }
+
+    @Test
+    void testUnstableData() {
+        var code = """
+                component top : [a, b, d, e] -> [p, keep] {
+                    wire a of clock(A); wire b of clock(B);
+                    wire d, e, p, keep of bit(1);
+                    auto x <> REGISTER(true) <> [a, d];
+                    auto y <> REGISTER(true) <> [b, e];
+                    auto g <> XOR <> [x, d];
+                    keep <> REGISTER(true) <> [a, g];
+                    p <> REGISTER(true) <> [b, AND <> [g, y]];
+                }
+                """;
+        var error = assertThrows(TypeCheckingException.class, () -> pending(code, CDCContract.NONE));
+        assertTrue(error.getMessage().contains("may glitch"), error.getMessage());
+    }
+
+    @Test
+    void testMultipleDomains() {
+        var code = """
+                component top : [a, b, c, d, e, f] -> p {
+                    wire a of clock(A); wire b of clock(B); wire c of clock(C);
+                    wire d, e, f, p of bit(1);
+                    auto x <> REGISTER(true) <> [a, d];
+                    auto y <> REGISTER(true) <> [b, e];
+                    auto z <> REGISTER(true) <> [c, f];
+                    p <> REGISTER(true) <> [b, OR <> [x, y, z, y]];
+                }
+                """;
+        var bounds = pending(code, CDCContract.NONE);
+        assertEquals(2, bounds.size());
+        for (int i = 0; i < 2; i++) {
+            var bound = assertInstanceOf(Conditional.class, bounds.get(i));
+            assertEquals(2 * i, bound.index());
+            var warning = bound.diagnostic();
+            assertTrue(warning.contains("low in the preceding step"), warning);
+            assertTrue(warning.contains("Local input 2: y at test.nx:"), warning);
+            assertTrue(warning.contains("\n\t- Local input 4: y at test.nx:"), warning);
+            assertFalse(warning.contains("Local input 1:"));
+            assertFalse(warning.contains("Local input 3:"));
+        }
+    }
+
+    @Test
+    void testReplicatedGuard() {
+        var code = """
+                component top : [a, b, d, e] -> p {
+                    wire a of clock(A); wire b of clock(B);
+                    wire d of bit(4); wire e of bit(1); wire p of bit(2);
+                    auto held <> REGISTER(true) <> [a, d];
+                    auto enable <> REGISTER(true) <> [b, e];
+                    p <> REGISTER(true) <> [b, AND <> [held[2:1], CAST <> enable]];
+                }
+                """;
+        var bounds = pending(code, CDCContract.NONE);
+        assertEquals(1, bounds.size());
+        var bound = assertInstanceOf(Conditional.class, bounds.getFirst());
+        assertEquals(2, bound.inputs().get(1).pin().width());
+        assertEquals(1, bound.inputs().get(1).source().width());
+        var warning = bound.diagnostic();
+        assertTrue(warning.contains("held[2:1] at test.nx:"), warning);
+        assertTrue(warning.contains("enable at test.nx:"), warning);
+        assertTrue(warning.contains("high in the preceding step"), warning);
+    }
+
+    @Test
+    void testSyncAndConditional() {
+        var code = """
+                component top : [a, b, d, e] -> [p, q, x] {
+                    wire a of clock(A); wire b of clock(B);
+                    wire d, e, p, q of bit(2);
+                    auto x <> REGISTER(true) <> [a, d];
+                    auto y <> REGISTER(true) <> [b, e];
+                    p <> REGISTER(true) <> [b, AND <> [x, y]];
+                    q <> SYNC <> [b, x];
+                }
+                """;
+        var bounds = pending(code, CDCContract.NONE);
+        assertEquals(2, bounds.size());
+        assertInstanceOf(Sync.class, bounds.getFirst());
+        assertInstanceOf(Conditional.class, bounds.getLast());
+        var remaining = pending(code, (scope, contract) ->
+                contract.guarantee(scope.getInputs().get(1), scope.getOutputs().get(2)));
+        assertEquals(1, remaining.size());
+        assertInstanceOf(Conditional.class, remaining.getFirst());
     }
 
     @ParameterizedTest
@@ -85,10 +289,9 @@ class ProofObligationsTest {
 
     @Test
     void testSliceGuarantee() {
-        var analysis = CDCAnalysisTest.analysis(compiler(SLICES));
-        var bound = single(analysis.check(CDCContract.NONE));
+        var bound = single(pending(SLICES, CDCContract.NONE));
         assertEquals(1, bound.sources().size());
-        assertEquals("x[2:1] at test.nx:4:9", new CDCDiagnostics(analysis.circuit).describe(bound.sources()));
+        assertTrue(bound.diagnostic().endsWith("\n\t- x[2:1] at test.nx:4:9"));
         assertTrue(pending(SLICES, (scope, bounds) ->
                 bounds.guarantee(scope.getInputs().getFirst(), scope.getInputs().getLast())).isEmpty());
     }
@@ -220,11 +423,10 @@ class ProofObligationsTest {
                     q <> SYNC <> [b, u[1]];
                 }
                 """;
-        var analysis = CDCAnalysisTest.analysis(compiler(code));
-        var bound = single(analysis.check(CDCContract.NONE));
-        var warning = new CDCDiagnostics(analysis.circuit).warning(bound.reader(), bound.sources());
+        var bound = single(pending(code, CDCContract.NONE));
+        var warning = bound.diagnostic();
         assertTrue(warning.contains("the following wires."), warning);
-        assertFalse(warning.contains("\t"), warning);
+        assertTrue(warning.lines().allMatch(line -> line.startsWith("\t") && !line.startsWith("\t\t")), warning);
         assertTrue(warning.contains("- x (registered on posedge a with active-low reset rst to 0) at test.nx:4:"));
         assertTrue(warning.contains("- x (registered on posedge a with active-low reset rst to 1) at test.nx:4:"));
         var sameReset = code.replace("2'b10", "2'b00");
@@ -361,7 +563,7 @@ class ProofObligationsTest {
         assertEquals(List.of("cdc::B", "cdc::B", "cdc::C"),
                 result.stream().map(bound -> bound.reader().toString()).sorted().toList());
         assertEquals(List.of(0, 0, 1), result.stream()
-                .map(bound -> bound.sources().getFirst().stages().size()).sorted().toList());
+                .map(bound -> assertInstanceOf(Sync.class, bound).sources().getFirst().stages().size()).sorted().toList());
     }
 
     @Test

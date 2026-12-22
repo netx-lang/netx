@@ -1,6 +1,8 @@
 package pascal.netx.compiler.backend.analysis.circuit.cdc;
 
 import pascal.netx.compiler.backend.analysis.circuit.cdc.CDCSketch.Slice;
+import pascal.netx.compiler.backend.analysis.circuit.cdc.Obligation.Conditional;
+import pascal.netx.compiler.backend.analysis.circuit.cdc.Obligation.Sync;
 import pascal.netx.compiler.backend.analysis.circuit.cdc.SourceTracer.Source;
 import pascal.netx.compiler.backend.analysis.circuit.cdc.TypeChecker.ReadSite;
 import pascal.netx.compiler.model.circuit.cdc.DomainId;
@@ -14,16 +16,25 @@ import java.util.stream.Stream;
 import static pascal.netx.compiler.backend.analysis.circuit.cdc.CDCSketch.widthOf;
 
 final class ProofObligations implements CDCContract.Bounds {
-    record Pending(DomainId reader, List<Source> sources, SourceLoc location) {}
-
+    private final List<Conditional> conditional = new ArrayList<>();
     private final SourceTracer tracer;
+    private final CDCDiagnostics diagnostics;
     private final Map<Wire, JointId> theta;
     private final Map<ReadSite, List<Signal>> required = new LinkedHashMap<>();
     private final Map<DomainId, List<List<Source>>> guarantees = new HashMap<>();
 
     ProofObligations(CDCSketch circuit, ClockDomains domains, Map<Wire, JointId> theta) {
         this.tracer = new SourceTracer(circuit, domains);
+        this.diagnostics = new CDCDiagnostics(circuit);
         this.theta = theta;
+    }
+
+    void add(Conditional bound) {
+        conditional.add(bound);
+    }
+
+    Map<ReadSite, List<Signal>> syncInputs() {
+        return Collections.unmodifiableMap(required);
     }
 
     void add(ReadSite site, Signal input) {
@@ -65,8 +76,8 @@ final class ProofObligations implements CDCContract.Bounds {
         return required.stream().allMatch(part -> bound.stream().anyMatch(source -> source.covers(part)));
     }
 
-    List<Pending> check() {
-        var pending = new LinkedHashMap<DomainId, List<Pending>>();
+    List<Obligation> check() {
+        var pending = new LinkedHashMap<DomainId, List<Sync>>();
         required.forEach((site, inputs) -> {
             if (inputs.size() == 1 && widthOf(inputs.getFirst()) == 1) {
                 return;
@@ -85,9 +96,10 @@ final class ProofObligations implements CDCContract.Bounds {
                 return;
             }
             bounds.removeIf(bound -> covers(sources, bound.sources()));
-            bounds.add(new Pending(site.reader(), sources, inputs.getFirst().getSourceLoc()));
+            bounds.add(new Sync(site.reader(), sources, inputs.getFirst().getSourceLoc(), diagnostics));
         });
-        return pending.values().stream().flatMap(Collection::stream).toList();
+        return Stream.<Obligation>concat(pending.values().stream().flatMap(Collection::stream),
+                conditional.stream()).toList();
     }
 
     private record Read(Slice slice, SourceLoc location) {}
@@ -113,7 +125,7 @@ final class ProofObligations implements CDCContract.Bounds {
                 var read = parts.get(i);
                 var next = read.slice();
                 if (checkDuplicates && next.lo() < end) {
-                    throw CDCDiagnostics.divergence(tracer.circuit(), reader, source.project(next.lo(), 1),
+                    throw diagnostics.divergence(reader, source.project(next.lo(), 1),
                             previous.location(), read.location());
                 }
                 if (next.lo() > end) {

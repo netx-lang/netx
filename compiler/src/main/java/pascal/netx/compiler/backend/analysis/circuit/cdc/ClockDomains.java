@@ -17,18 +17,26 @@ final class ClockDomains {
     private final Map<Wire, Clock> clocks;
     private final Map<Wire, JointId> theta;
     private final Set<Clock> generated = new LinkedHashSet<>();
-    private final Map<JointId, Clock> sources = new HashMap<>();
+    private final Map<JointId, Clock> sources = new LinkedHashMap<>();
 
-    ClockDomains(CDCSketch circuit, Map<Wire, JointId> theta, Map<Wire, Clock> clocks) {
+    ClockDomains(CDCSketch circuit, Map<Wire, JointId> theta, Map<Wire, Clock> clocks,
+                 CDCSketch.Coverage unstable) {
         this.clocks = clocks;
         this.theta = theta;
 
         var groups = new UnionFind<JointId>();
+        for (var output : circuit.gates()) {
+            var inputs = circuit.drivers(output).stream().map(CDCSketch.Edge::from)
+                    .filter(Predicate.not(circuit::isConstant)).limit(2).toList();
+            if (inputs.size() == 1) {
+                groups.union(theta.get(inputs.getFirst()), theta.get(output));
+            }
+        }
         for (var edge : circuit.edges()) {
             if (edge.builtin() == AS_CLK) {
                 generated.add(declaration(edge.to()));
             }
-            if (!edge.pass() && edge.builtin() != SYNC) {
+            if (!edge.pass() && !edge.gate() && edge.builtin() != SYNC) {
                 groups.union(theta.get(edge.from()), theta.get(edge.to()));
             }
             if (edge.sequential() && !resolved(declaration(edge.clock()))) {
@@ -53,6 +61,11 @@ final class ClockDomains {
         });
 
         defaults.forEach(sources::putIfAbsent);
+        var gates = new GateInference(sources);
+        for (var output : circuit.gates()) {
+            gates.add(circuit, output, wire -> groupOf(groups, wire), unstable);
+        }
+        gates.solve();
         for (var id : groups.elements()) {
             var clock = sources.get(groups.find(id));
             if (clock != null) {

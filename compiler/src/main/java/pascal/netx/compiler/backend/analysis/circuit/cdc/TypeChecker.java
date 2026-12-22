@@ -9,7 +9,6 @@ import pascal.netx.compiler.model.circuit.signal.Wire;
 import pascal.netx.compiler.utils.TypeCheckingException;
 
 import java.util.Map;
-import java.util.function.BiConsumer;
 
 import static pascal.netx.compiler.backend.analysis.circuit.cdc.TypeEnvironment.Kind.CLOCK;
 import static pascal.netx.compiler.backend.analysis.circuit.cdc.TypeEnvironment.Kind.MAY_GLITCH_BIT;
@@ -18,7 +17,8 @@ import static pascal.netx.util.lang.BuiltinComponent.*;
 record TypeChecker(ClockDomains domains, TypeEnvironment gamma,
                    Map<Wire, JointId> theta, Map<ReadSite, Integer> delta) {
 
-    void check(CDCSketch circuit, BiConsumer<ReadSite, Wire> require) {
+    ProofObligations check(CDCSketch circuit) {
+        var obligations = new ProofObligations(circuit, domains, theta);
         checkClocks(circuit);
         for (var edge : circuit.edges()) {
             checkTypes(edge);
@@ -26,8 +26,56 @@ record TypeChecker(ClockDomains domains, TypeEnvironment gamma,
                 checkLink(edge);
             }
             if (edge.builtin() == SYNC) {
-                require.accept(checkSync(edge), edge.from());
+                obligations.add(checkSync(edge), edge.from());
             }
+        }
+        for (var output : circuit.gates()) {
+            checkGate(circuit, output, obligations);
+        }
+        return obligations;
+    }
+
+    private void checkGate(CDCSketch circuit, Wire output, ProofObligations obligations) {
+        var local = gamma.definition(output);
+        var edges = circuit.drivers(output);
+        var gate = edges.getFirst().builtin();
+        boolean hasLocal = false;
+        boolean hasRemote = false;
+        for (var edge : edges) {
+            if (circuit.isConstant(edge.from())) {
+                continue;
+            }
+            if (local.equals(gamma.definition(edge.from()))) {
+                hasLocal = true;
+            } else {
+                hasRemote = true;
+            }
+        }
+        if (!hasRemote) {
+            return;
+        }
+        if (!hasLocal) {
+            var inputs = edges.stream().filter(edge -> !circuit.isConstant(edge.from()))
+                    .map(edge -> gamma.definition(edge.from())).distinct().toList();
+            throw error(output, "Conflicting clock domains at %s: no input in %s matches output domain %s"
+                    .formatted(gate, inputs, local));
+        }
+        var diagnostics = new CDCDiagnostics(circuit);
+        var inputs = edges.stream().map(edge -> new Obligation.Operand(
+                edge.input(), circuit.aliasSource(edge.input()),
+                circuit.isConstant(edge.from()) ? local : gamma.definition(edge.from()))).toList();
+        for (int i = 0; i < inputs.size(); i++) {
+            var input = inputs.get(i);
+            if (local.equals(input.domain())) {
+                continue;
+            }
+            var pin = edges.get(i).from();
+            if (gamma.kind(pin) == MAY_GLITCH_BIT) {
+                var name = diagnostics.describe(input.source());
+                throw error(pin, "Cross-domain %s requires stable data. %s in %s may glitch when read in %s."
+                        .formatted(gate, name, input.domain(), local));
+            }
+            obligations.add(new Obligation.Conditional(local, gate, inputs, i, diagnostics));
         }
     }
 
@@ -49,11 +97,6 @@ record TypeChecker(ClockDomains domains, TypeEnvironment gamma,
         var input = edge.from();
         var output = edge.to();
         var builtin = edge.builtin();
-
-        assert builtin == SYNC || gamma.definition(input).equals(gamma.definition(output)) : edge;
-        assert builtin != NOT || gamma.kind(input) == gamma.kind(output) : edge;
-        assert !edge.gate() || gamma.kind(output) == MAY_GLITCH_BIT : edge;
-        assert builtin != AS_BIT || gamma.kind(input) == CLOCK : edge;
 
         if (edge.sequential() && !domains.sampling(edge.clock()).equals(gamma.definition(output))) {
             throw conflict(domains.declaration(edge.clock()), domains.source(output));

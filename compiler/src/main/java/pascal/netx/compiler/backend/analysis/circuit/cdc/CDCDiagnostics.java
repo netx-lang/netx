@@ -15,16 +15,12 @@ import java.util.*;
 import static pascal.netx.util.lang.BuiltinComponent.TO;
 
 record CDCDiagnostics(CDCSketch circuit) {
-    String warning(DomainId reader, List<Source> sources) {
-        return """
-                CDC check required for domain %s
-                At each active edge, at most one bit may change across the following wires.
-                - %s""".formatted(reader, describe(sources));
+    String describe(Slice slice) {
+        return describe(List.of(new Source(slice, List.of())));
     }
 
-    static TypeCheckingException divergence(CDCSketch circuit, DomainId reader, Source bit,
-                                            SourceLoc first, SourceLoc second) {
-        var source = new CDCDiagnostics(circuit).describe(List.of(bit));
+    TypeCheckingException divergence(DomainId reader, Source bit, SourceLoc first, SourceLoc second) {
+        var source = describe(List.of(bit));
         var message = "CDC divergence in %s: %s is sampled twice at %s and %s"
                 .formatted(reader, source, first, second);
         Logger.error(second, message);

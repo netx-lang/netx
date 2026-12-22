@@ -9,14 +9,13 @@ import pascal.netx.compiler.backend.analysis.circuit.*;
 import pascal.netx.compiler.backend.analysis.circuit.cdc.TypeEnvironment.Kind;
 import pascal.netx.compiler.io.*;
 import pascal.netx.compiler.model.circuit.cdc.DomainId;
+import pascal.netx.compiler.model.circuit.signal.Signal;
 import pascal.netx.compiler.model.circuit.signal.Wire;
 import pascal.netx.compiler.model.type.BitType;
 import pascal.netx.compiler.utils.TypeCheckingException;
 import pascal.netx.util.lang.Identifier;
 
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -33,7 +32,7 @@ class CDCAnalysisTest {
         return NXBuilder.from(Configuration.asDefault()).load("application cdc;\n" + code);
     }
 
-    private record Result(CDCSketch circuit, TypeChecker types, Map<TypeChecker.ReadSite, List<Wire>> obligations) {}
+    private record Result(CDCSketch circuit, TypeChecker types, Map<TypeChecker.ReadSite, List<Signal>> obligations) {}
 
     private static Result infer(String code) {
         return infer(compiler(code));
@@ -58,9 +57,7 @@ class CDCAnalysisTest {
         var analysis = analysis(compiler);
         var circuit = analysis.circuit;
         var checker = analysis.infer();
-        var obligations = new LinkedHashMap<TypeChecker.ReadSite, List<Wire>>();
-        checker.check(circuit, (site, wire) -> obligations.computeIfAbsent(site, _ -> new ArrayList<>()).add(wire));
-        return new Result(circuit, checker, obligations);
+        return new Result(circuit, checker, checker.check(circuit).syncInputs());
     }
 
     private static Wire wire(Result result, String name) {
@@ -404,7 +401,6 @@ class CDCAnalysisTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "p <> REGISTER(true) <> [b, x];",
-            "p <> AND <> [x, y];",
             "p <> ASYNC_REGISTER(true, true, 0) <> [b, y, x];"
     })
     void testDomainConflict(String body) {

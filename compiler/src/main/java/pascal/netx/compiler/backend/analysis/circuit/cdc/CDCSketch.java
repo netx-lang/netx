@@ -117,16 +117,20 @@ final class CDCSketch {
         }
     }
 
+    private final List<Wire> gates = new ArrayList<>();
     private final Set<Wire> wires = new LinkedHashSet<>();
     private final List<Edge> edges = new ArrayList<>();
     private final Map<Wire, List<Edge>> incoming = new HashMap<>();
     private final Map<Wire, List<Edge>> outgoing = new HashMap<>();
     private final Map<Wire, List<Constant>> constants = new HashMap<>();
+    private final Coverage constantInputs;
 
     record Constant(Slice output, BitVector value) {}
 
     CDCSketch(PackageScope pack) {
         pack.forEachSubComponent(this::collect);
+        var literals = constants.values().stream().flatMap(Collection::stream).map(Constant::output).toList();
+        constantInputs = propagate(literals, Edge::preservesStability);
     }
 
     Set<Wire> wires() {
@@ -137,6 +141,11 @@ final class CDCSketch {
         return Collections.unmodifiableList(edges);
     }
 
+    /** Gate outputs in elaboration order. Their drivers retain operand order. */
+    List<Wire> gates() {
+        return Collections.unmodifiableList(gates);
+    }
+
     List<Edge> drivers(Wire wire) {
         return incoming.getOrDefault(wire, List.of());
     }
@@ -145,29 +154,40 @@ final class CDCSketch {
         return outgoing.getOrDefault(wire, List.of());
     }
 
-    /** Follow one control bit through aliases, stopping at its defining primitive or input. */
-    Slice aliasSource(Slice bit) {
-        assert bit.width() == 1;
+    /** Follow wiring to a producer. A replicated sign bit is a single
+     * source. Keep composite words intact when they have multiple sources. */
+    Slice aliasSource(Slice slice) {
         while (true) {
-            var source = bit;
-            for (var edge : drivers(bit.wire())) {
-                if (edge.pass()) {
-                    var input = edge.backward(bit);
-                    if (input != null) {
-                        source = input;
-                        break;
-                    }
+            Slice source = null;
+            int covered = 0;
+            for (var edge : drivers(slice.wire())) {
+                if (!edge.pass()) {
+                    return slice;
                 }
+                var part = edge.output().intersect(slice);
+                if (part == null) {
+                    continue;
+                }
+                var input = edge.backward(part);
+                if (source != null && (source.width() != 1 || !source.equals(input))) {
+                    return slice;
+                }
+                source = input;
+                covered += part.width();
             }
-            if (source == bit) {
-                return bit;
+            if (source == null || covered != slice.width()) {
+                return slice;
             }
-            bit = source;
+            slice = source;
         }
     }
 
     List<Constant> constants(Wire wire) {
         return constants.getOrDefault(wire, List.of());
+    }
+
+    boolean isConstant(Wire wire) {
+        return constantInputs.all(wire);
     }
 
     static final class Coverage {
@@ -236,6 +256,9 @@ final class CDCSketch {
     }
 
     private void connect(Edge edge) {
+        if (edge.gate() && !incoming.containsKey(edge.to())) {
+            gates.add(edge.to());
+        }
         edges.add(edge);
         incoming.computeIfAbsent(edge.to(), _ -> new ArrayList<>()).add(edge);
         outgoing.computeIfAbsent(edge.from(), _ -> new ArrayList<>()).add(edge);

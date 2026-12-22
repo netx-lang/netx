@@ -26,16 +26,13 @@ public final class CDCAnalysis extends CircuitAnalysis {
     }
 
     public void analyze(CDCContract contract) {
-        var diagnostics = new CDCDiagnostics(circuit);
         for (var bound : check(contract)) {
-            Logger.warn(bound.location(), diagnostics.warning(bound.reader(), bound.sources()));
+            Logger.warn(bound.location(), bound.diagnostic());
         }
     }
 
-    List<ProofObligations.Pending> check(CDCContract contract) {
-        var types = infer();
-        var obligations = new ProofObligations(circuit, types.domains(), types.theta());
-        types.check(circuit, obligations::add);
+    List<Obligation> check(CDCContract contract) {
+        var obligations = infer().check(circuit);
         if (contract != CDCContract.NONE) {
             pack.forEachSubComponent(component -> {
                 if (!component.isBuiltin()) {
@@ -49,9 +46,10 @@ public final class CDCAnalysis extends CircuitAnalysis {
     TypeChecker infer() {
         ZeroAnalysis.check(circuit);
         var theta = JointGroups.infer(circuit, Utils.compilerOf(pack).getIndexer());
-        var domains = new ClockDomains(circuit, theta, clocks);
+        var unstable = TypeEnvironment.unstable(circuit);
+        var domains = new ClockDomains(circuit, theta, clocks, unstable);
         var timing = new TimingEnvironment(circuit, domains, theta);
-        var gamma = new TypeEnvironment(circuit, domains, timing);
+        var gamma = new TypeEnvironment(unstable, domains, timing);
         return new TypeChecker(domains, gamma, theta, timing.delta());
     }
 }

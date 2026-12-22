@@ -12,12 +12,15 @@ final class TypeEnvironment {
     private final TimingEnvironment timing;
     private final CDCSketch.Coverage unstable;
 
-    TypeEnvironment(CDCSketch circuit, ClockDomains domains, TimingEnvironment timing) {
+    TypeEnvironment(CDCSketch.Coverage unstable, ClockDomains domains, TimingEnvironment timing) {
         this.domains = domains;
         this.timing = timing;
-        var gates = circuit.edges().stream().filter(CDCSketch.Edge::gate)
-                .map(CDCSketch.Edge::output).toList();
-        unstable = circuit.propagate(gates, CDCSketch.Edge::preservesStability);
+        this.unstable = unstable;
+    }
+
+    static CDCSketch.Coverage unstable(CDCSketch circuit) {
+        var gates = circuit.gates().stream().map(CDCSketch.Slice::of).toList();
+        return circuit.propagate(gates, CDCSketch.Edge::preservesStability);
     }
 
     DomainId definition(Wire wire) {
