@@ -1,7 +1,9 @@
 package pascal.netx;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
+import pascal.netx.backend.optimization.GraphTransformer;
 import pascal.netx.backend.verilog.VerilogTransformer;
 import pascal.netx.compiler.io.Configuration;
 import pascal.netx.compiler.io.NXBuilder;
@@ -112,13 +114,50 @@ public class VerilogTest {
         var notepad = NotepadWriter.strOut();
         new VerilogTransformer(notepad, design).parse();
         var rtl = notepad.toString();
-        assertTrue(rtl.contains("netx_sync #(.WIDTH(4)) __sync_0 (.clk(_0), .din(_1[4:1]), .dout(_2));"));
-        assertTrue(rtl.contains("netx_sync #(.WIDTH(1)) __sync_1 (.clk(_0), .din(_1[0]), .dout(_3));"));
+        assertTrue(rtl.contains("netx_sync #(.WIDTH(4), .STAGE(2)) __sync_0 (.clk(_0), .din(_1[4:1]), .dout(_2));"));
+        assertTrue(rtl.contains("netx_sync #(.WIDTH(1), .STAGE(2)) __sync_1 (.clk(_0), .din(_1[0]), .dout(_3));"));
         assertEquals(1, rtl.lines().filter(line -> line.startsWith("module netx_sync ")).count());
         assertTrue(rtl.contains("always @(posedge clk)"));
-        assertTrue(rtl.contains("stage1 <= din;"));
-        assertTrue(rtl.contains("stage2 <= stage1;"));
-        assertTrue(rtl.contains("assign dout = stage2;"));
+        assertTrue(rtl.contains("assign dout = pipe[STAGE-1];"));
+    }
+
+    @Test
+    void testSyncStageRoundTrip() {
+        var design = NXBuilder.from(Configuration.asDefault()).load("""
+                application cdc;
+                component top : [clk, x, y] -> [p, q] {
+                    wire clk of clock(B);
+                    wire x, y, p, q of bit(1);
+                    p <> SYNC(3) <> [clk, x];
+                    q <> SYNC(stage=4) <> [clk, y];
+                }
+                """).compileAndDump();
+        var graph = new GraphTransformer(NotepadWriter.strOut(), design);
+        graph.parse();
+        graph.rewrite();
+        var notepad = NotepadWriter.strOut();
+        new VerilogTransformer(notepad, graph.dumpNxon()).parse();
+        var rtl = notepad.toString();
+        assertTrue(rtl.contains(".STAGE(3)"), rtl);
+        assertTrue(rtl.contains(".STAGE(4)"), rtl);
+    }
+
+    @Test
+    void testLegacySync() {
+        var design = NXBuilder.from(Configuration.asDefault()).load("""
+                application cdc;
+                component top : [clk, x] -> y {
+                    wire clk of clock(B);
+                    wire x, y of bit(1);
+                    y <> SYNC <> [clk, x];
+                }
+                """).compileAndDump();
+        var sync = (ObjectNode) design.findParent("attribute");
+        assertEquals("2", sync.path("attribute").path("stage").asText());
+        sync.remove("attribute");
+        var notepad = NotepadWriter.strOut();
+        new VerilogTransformer(notepad, design).parse();
+        assertTrue(notepad.toString().contains(".STAGE(2)"));
     }
 
     private static void test(String other) throws IOException {

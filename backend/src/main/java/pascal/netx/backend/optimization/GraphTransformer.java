@@ -9,6 +9,7 @@ import pascal.netx.backend.WireReference;
 import pascal.netx.backend.optimization.model.*;
 import pascal.netx.util.exception.ShallNotReachHereError;
 import pascal.netx.util.lang.BitVector;
+import pascal.netx.util.lang.BuiltinComponent;
 import pascal.netx.util.nxon.NxonType;
 import pascal.netx.util.print.NotepadWriter;
 
@@ -20,6 +21,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static pascal.netx.backend.NxonParseUtils.streamOf;
+import static pascal.netx.backend.NxonParseUtils.syncStage;
 
 public final class GraphTransformer extends AbstractNxonTransformer {
     private final Graph graph = new Graph();
@@ -132,6 +134,8 @@ public final class GraphTransformer extends AbstractNxonTransformer {
                 if (label.equals("REGISTER")) {
                     boolean isPosEdge = node.get("attribute").get("pos_edge").textValue().equals("true");
                     vertex = graph.factory().register(width, isPosEdge);
+                } else if (label.equals("SYNC")) {
+                    vertex = graph.factory().synchronizer(width, syncStage(node));
                 } else {
                     vertex = graph.factory().component(label, width);
                 }
@@ -396,6 +400,8 @@ public final class GraphTransformer extends AbstractNxonTransformer {
                             attribute.put("pos_edge", "false");
                         }
                         node.set("attribute", attribute);
+                    } else if (component instanceof Synchronizer sync) {
+                        node.putObject("attribute").put(BuiltinComponent.SYNC_STAGE_ATTR, Integer.toString(sync.stage()));
                     }
 
                     components.add(node);

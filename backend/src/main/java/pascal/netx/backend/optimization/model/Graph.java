@@ -425,6 +425,7 @@ public final class Graph {
                 case WriteSelect ws -> writeSelect(ws.label(), ws.selector());
                 case ReadSelect rs -> readSelect(rs.selector());
                 case Register reg -> register(reg.outWidth(), reg.isPosEdge());
+                case Synchronizer sync -> synchronizer(sync.outWidth(), sync.stage());
                 case Component comp -> component(comp.label(), comp.outWidth());
                 default -> throw new ShallNotReachHereError();
             };
@@ -456,6 +457,12 @@ public final class Graph {
                 add(component);
                 return component;
             }
+        }
+
+        public Synchronizer synchronizer(int width, int stage) {
+            var sync = new Synchronizer(nextIndex(), width, stage);
+            add(sync);
+            return sync;
         }
 
         public Register register(int width, boolean isPosEdge) {

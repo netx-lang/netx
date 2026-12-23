@@ -5,9 +5,12 @@ import pascal.netx.compiler.io.Logger;
 import pascal.netx.compiler.model.circuit.cdc.DomainId;
 import pascal.netx.compiler.model.circuit.cdc.JointId;
 import pascal.netx.compiler.model.circuit.signal.Clock;
+import pascal.netx.compiler.model.circuit.signal.VectorValue;
 import pascal.netx.compiler.model.circuit.signal.Wire;
 import pascal.netx.compiler.utils.TypeCheckingException;
+import pascal.netx.util.lang.Identifier;
 
+import java.util.HashMap;
 import java.util.Map;
 
 import static pascal.netx.compiler.backend.analysis.circuit.cdc.TypeEnvironment.Kind.CLOCK;
@@ -19,6 +22,7 @@ record TypeChecker(ClockDomains domains, TypeEnvironment gamma,
 
     ProofObligations check(CDCSketch circuit) {
         var obligations = new ProofObligations(circuit, domains, theta);
+        var syncStages = new HashMap<ReadSite, Integer>();
         checkClocks(circuit);
         for (var edge : circuit.edges()) {
             checkTypes(edge);
@@ -26,7 +30,7 @@ record TypeChecker(ClockDomains domains, TypeEnvironment gamma,
                 checkLink(edge);
             }
             if (edge.builtin() == SYNC) {
-                obligations.add(checkSync(edge), edge.from());
+                obligations.add(checkSync(edge, syncStages), edge.from());
             }
         }
         for (var output : circuit.gates()) {
@@ -122,12 +126,20 @@ record TypeChecker(ClockDomains domains, TypeEnvironment gamma,
         }
     }
 
-    private ReadSite checkSync(Edge edge) {
+    private ReadSite checkSync(Edge edge, Map<ReadSite, Integer> syncStages) {
         var reader = domains.sampling(edge.clock());
         var key = new ReadSite(theta.get(edge.from()), reader);
         assert gamma.uses(edge.from()).contains(reader) : edge;
         if (delta.get(key) != 0) {
             throw countError(edge, key, 0);
+        }
+        // A source register and a destination synchronization stage use different clocks.
+        var attributes = edge.to().getParent().getAttributes();
+        int stage = ((VectorValue) attributes.get(Identifier.of(SYNC_STAGE_ATTR))).toInt();
+        var expected = syncStages.putIfAbsent(key, stage);
+        if (expected != null && stage != expected) {
+            throw error(edge.to(), "Inconsistent SYNC stages for joint group %d read in %s: %d, expected %d"
+                    .formatted(key.group().value(), reader, stage, expected));
         }
         return key;
     }

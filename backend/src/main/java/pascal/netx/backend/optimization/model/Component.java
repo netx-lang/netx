@@ -1,6 +1,6 @@
 package pascal.netx.backend.optimization.model;
 
-public sealed class Component extends AbstractVertex permits ReadSelect, Register {
+public sealed class Component extends AbstractVertex permits ReadSelect, Register, Synchronizer {
     private final Label label;
     private final int width;
 

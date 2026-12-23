@@ -12,6 +12,7 @@ import pascal.netx.compiler.model.circuit.cdc.DomainId;
 import pascal.netx.compiler.model.circuit.signal.Signal;
 import pascal.netx.compiler.model.circuit.signal.Wire;
 import pascal.netx.compiler.model.type.BitType;
+import pascal.netx.compiler.utils.CompileCancellationException;
 import pascal.netx.compiler.utils.TypeCheckingException;
 import pascal.netx.util.lang.Identifier;
 
@@ -481,6 +482,36 @@ class CDCAnalysisTest {
         assertEquals(1, result.types().delta().size());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "1", "-1", "true", "2, 3", "depth=3"})
+    void testInvalidSyncStage(String stage) {
+        var design = compiler("""
+                component top : [clk, x] -> y {
+                    wire clk of clock(B);
+                    wire x, y of bit(1);
+                    y <> SYNC(%s) <> [clk, x];
+                }
+                """.formatted(stage));
+        assertThrows(CompileCancellationException.class, design::compile);
+    }
+
+    @Test
+    void testSyncStageSkew() {
+        var code = """
+                component top : [clk, x, y] -> [p, q] {
+                    wire clk of clock(B);
+                    joint { wire x, y of bit(1); }
+                    wire p, q of bit(1);
+                    p <> SYNC(3) <> [clk, x];
+                    q <> %s <> [clk, y];
+                }
+                """;
+        var result = infer(code.formatted("SYNC(stage=1+2)"));
+        assertEquals(2, result.obligations().get(read(result, "x", B)).size());
+        var error = assertThrows(TypeCheckingException.class, () -> infer(code.formatted("SYNC")));
+        assertTrue(error.getMessage().contains("Inconsistent SYNC stages"), error.getMessage());
+    }
+
     @Test
     void testSharedDepth() {
         var result = infer("""
@@ -489,7 +520,7 @@ class CDCAnalysisTest {
                     wire x, y, z of bit(1);
                     auto r <> REGISTER(true) <> [a, x];
                     y <> SYNC <> [b, r];
-                    z <> SYNC <> [c, r];
+                    z <> SYNC(3) <> [c, r];
                 }
                 """);
         assertEquals(Set.of(B, C), result.types().gamma().uses(wire(result, "x")));

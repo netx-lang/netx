@@ -13,7 +13,8 @@ public enum BuiltinComponent {
     EQ, NE, SLT, SLE, SGT, SGE, ULT, ULE, UGT, UGE,
     ADD, SUB, SHL, MUL, DIV, MOD, ASHR, LSHR;
 
-    public static final Set<BuiltinComponent> ATTRIBUTED = Set.of(REGISTER, ASYNC_REGISTER);
+    public static final Set<BuiltinComponent> ATTRIBUTED = Set.of(REGISTER, ASYNC_REGISTER, SYNC);
+    public static final String SYNC_STAGE_ATTR = "stage";
     public static final String REG_CLK_EDGE_ATTR = "pos_edge";
     public static final String REG_RST_EDGE_ATTR = "high_rst";
     public static final String REG_RST_VALUE_ATTR = "rst_value";

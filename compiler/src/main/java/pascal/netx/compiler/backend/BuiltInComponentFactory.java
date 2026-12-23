@@ -1,6 +1,7 @@
 package pascal.netx.compiler.backend;
 
 import pascal.netx.compiler.IndexerManager;
+import pascal.netx.compiler.io.Logger;
 import pascal.netx.compiler.model.circuit.Entities;
 import pascal.netx.compiler.model.circuit.Entity;
 import pascal.netx.compiler.model.circuit.Utils;
@@ -10,18 +11,22 @@ import pascal.netx.compiler.model.circuit.scope.ComponentScope;
 import pascal.netx.compiler.model.circuit.scope.Scope;
 import pascal.netx.compiler.model.circuit.signal.Clock;
 import pascal.netx.compiler.model.circuit.signal.Signal;
+import pascal.netx.compiler.model.circuit.signal.VectorValue;
 import pascal.netx.compiler.model.circuit.signal.Wire;
 import pascal.netx.compiler.model.circuit.signal.selector.Selector;
 import pascal.netx.compiler.model.type.BitType;
 import pascal.netx.compiler.model.type.Hole;
 import pascal.netx.compiler.model.type.Type;
+import pascal.netx.compiler.utils.CompileCancellationException;
 import pascal.netx.util.lang.BuiltinComponent;
 import pascal.netx.util.lang.Identifier;
 
+import java.math.BigInteger;
 import java.util.function.Function;
 
 import static pascal.netx.compiler.model.circuit.Entities.requireVectorValue;
 import static pascal.netx.util.lang.BuiltinComponent.REG_CLK_EDGE_ATTR;
+import static pascal.netx.util.lang.BuiltinComponent.SYNC_STAGE_ATTR;
 import static pascal.netx.util.lang.BuiltinComponent.TO;
 
 record BuiltInComponentFactory(IndexerManager indexer) {
@@ -103,8 +108,22 @@ record BuiltInComponentFactory(IndexerManager indexer) {
     }
 
     private ComponentScope createSyncComponent(Scope parent, BuiltinRef ref) {
-        Utils.requireEqSize(0, ref.getArgList(), "SYNC requires no arguments");
+        var args = ref.getArgList();
+        int stage = 2;
+        if (!args.isEmpty()) {
+            Utils.requireEqSize(1, args, "SYNC accepts one optional integer argument: stage");
+            var value = requireVectorValue(args.get(SYNC_STAGE_ATTR, 0)).value().asUnsignedBI();
+            if (value.compareTo(BigInteger.TWO) < 0 || value.bitLength() >= Integer.SIZE) {
+                Logger.error(ref.getSourceLoc(),
+                        "SYNC stage must be an integer between 2 and {}", Integer.MAX_VALUE);
+                throw new CompileCancellationException();
+            }
+            stage = value.intValue();
+        }
+        var attributes = new Attributes();
+        attributes.addAttribute(Identifier.of(SYNC_STAGE_ATTR), VectorValue.fromInt(stage));
         var result = instantiate(parent, ref);
+        result.setAttributes(attributes);
         result.addInput(newClock(result));
         result.addInput(newWire(result, "i"));
         result.addOutput(newWire(result, "o"));

@@ -90,22 +90,7 @@ public final class VerilogTransformer extends AbstractNxonTransformer {
         extraAssignments.forEach(notepad::println);
         parseComponent(node, ParseMode.CONNECTION);
         notepad.println("endmodule");
-        if (syncCount > 0) {
-            notepad.newLine();
-            notepad.println("""
-                    module %s #(parameter WIDTH = 1) (
-                      input wire clk,
-                      input wire [WIDTH-1:0] din,
-                      output wire [WIDTH-1:0] dout
-                    );
-                      (* ASYNC_REG = "TRUE" *) reg [WIDTH-1:0] stage1, stage2;
-                      always @(posedge clk) begin
-                        stage1 <= din;
-                        stage2 <= stage1;
-                      end
-                      assign dout = stage2;
-                    endmodule""".formatted(syncModule));
-        }
+        emitSyncModule();
         notepad.flush();
     }
 
@@ -329,11 +314,35 @@ public final class VerilogTransformer extends AbstractNxonTransformer {
         }
     }
 
+    private void emitSyncModule() {
+        if (syncCount == 0) {
+            return;
+        }
+        notepad.newLine();
+        notepad.println("""
+                module %s #(parameter WIDTH = 1, parameter STAGE = 2) (
+                  input wire clk,
+                  input wire [WIDTH-1:0] din,
+                  output wire [WIDTH-1:0] dout
+                );
+                  (* ASYNC_REG = "TRUE" *) reg [WIDTH-1:0] pipe [0:STAGE-1];
+                  integer i;
+                  always @(posedge clk) begin
+                    pipe[0] <= din;
+                    for (i = 1; i < STAGE; i = i + 1) begin
+                      pipe[i] <= pipe[i-1];
+                    end
+                  end
+                  assign dout = pipe[STAGE-1];
+                endmodule""".formatted(syncModule));
+    }
+
     private void parseSync(JsonNode node, List<String> input) {
         var out = (WireReference) Reference.from(node.get("output").get(0).textValue());
         int width = out.hasSelector() ? parseSelectorWidth(out.selector()) : wireWidths.get(out);
-        notepad.print("%s #(.WIDTH(%d)) __sync_%d (.clk(%s), .din(%s), .dout(%s));"
-                .formatted(syncModule, width, syncCount++, input.get(0), input.get(1), out.dump()));
+        int stage = NxonParseUtils.syncStage(node);
+        notepad.print("%s #(.WIDTH(%d), .STAGE(%d)) __sync_%d (.clk(%s), .din(%s), .dout(%s));"
+                .formatted(syncModule, width, stage, syncCount++, input.get(0), input.get(1), out.dump()));
     }
 
     private void parseRegister(JsonNode node, List<String> input) {
