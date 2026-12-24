@@ -282,6 +282,14 @@ public interface ASTListener {
         exitDefault(node);
     }
 
+    default void enter(AssertionExpr node) {
+        enterDefault(node);
+    }
+
+    default void exit(AssertionExpr node) {
+        exitDefault(node);
+    }
+
     default void enter(CallExpr node) {
         enterDefault(node);
     }

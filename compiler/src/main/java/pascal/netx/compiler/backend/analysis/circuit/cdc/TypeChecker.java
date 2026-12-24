@@ -76,8 +76,8 @@ record TypeChecker(ClockDomains domains, TypeEnvironment gamma,
             var pin = edges.get(i).from();
             if (gamma.kind(pin) == MAY_GLITCH_BIT) {
                 var name = diagnostics.describe(input.source());
-                throw error(pin, "Cross-domain %s requires stable data. %s in %s may glitch when read in %s."
-                        .formatted(gate, name, input.domain(), local));
+                Logger.warn(pin.getSourceLoc(), "Cross-domain {} requires stable data. {} in {} may glitch when read in {}.",
+                        gate, name, input.domain(), local);
             }
             obligations.add(new Obligation.Conditional(local, gate, inputs, i, diagnostics));
         }
@@ -106,7 +106,7 @@ record TypeChecker(ClockDomains domains, TypeEnvironment gamma,
             throw conflict(domains.declaration(edge.clock()), domains.source(output));
         }
         if ((builtin == AS_CLK || builtin == SYNC) && gamma.kind(input) == MAY_GLITCH_BIT) {
-            throw error(input, "%s requires stable data at %s which may glitch".formatted(builtin, input));
+            Logger.warn(input.getSourceLoc(), "{} requires stable data at {} which may glitch", builtin, input);
         }
     }
 

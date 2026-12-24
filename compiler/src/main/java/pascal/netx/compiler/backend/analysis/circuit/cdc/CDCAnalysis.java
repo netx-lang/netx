@@ -33,13 +33,13 @@ public final class CDCAnalysis extends CircuitAnalysis {
 
     List<Obligation> check(CDCContract contract) {
         var obligations = infer().check(circuit);
-        if (contract != CDCContract.NONE) {
-            pack.forEachSubComponent(component -> {
-                if (!component.isBuiltin()) {
-                    contract.contribute(component, obligations);
-                }
-            });
-        }
+        // A fact from a child may only become useful when its output is read by a caller.
+        pack.forEachSubComponent(component -> {
+            if (!component.isBuiltin()) {
+                component.getAssertions().forEach(obligations::accept);
+                contract.contribute(component, obligations);
+            }
+        });
         return obligations.check();
     }
 

@@ -5,6 +5,7 @@ import pascal.netx.compiler.backend.analysis.circuit.AssignManager;
 import pascal.netx.compiler.io.Logger;
 import pascal.netx.compiler.model.circuit.Entity;
 import pascal.netx.compiler.model.circuit.Signature;
+import pascal.netx.compiler.model.circuit.cdc.CDCAssertion;
 import pascal.netx.compiler.model.circuit.expr.ComponentRef;
 import pascal.netx.compiler.model.circuit.signal.Signal;
 import pascal.netx.compiler.model.circuit.signal.VectorValue;
@@ -28,6 +29,7 @@ public final class ComponentScope extends Scope {
     private final List<Alias> aliases = new LinkedList<>();
     private final AssignManager manager = new AssignManager(this);
 
+    private List<CDCAssertion> assertions = List.of();
     private Attributes attributes;
     private List<Signal> inputs = new ArrayList<>();
     private List<Signal> outputs = new ArrayList<>();
@@ -144,6 +146,14 @@ public final class ComponentScope extends Scope {
 
     public Evaluator getEvaluator() {
         return evaluator;
+    }
+
+    public List<CDCAssertion> getAssertions() {
+        return assertions;
+    }
+
+    public void setAssertions(List<CDCAssertion> assertions) {
+        this.assertions = List.copyOf(assertions);
     }
 
     public List<Signal> getInputs() {

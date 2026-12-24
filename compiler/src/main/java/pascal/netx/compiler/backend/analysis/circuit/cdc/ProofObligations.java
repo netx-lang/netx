@@ -5,9 +5,13 @@ import pascal.netx.compiler.backend.analysis.circuit.cdc.Obligation.Conditional;
 import pascal.netx.compiler.backend.analysis.circuit.cdc.Obligation.Sync;
 import pascal.netx.compiler.backend.analysis.circuit.cdc.SourceTracer.Source;
 import pascal.netx.compiler.backend.analysis.circuit.cdc.TypeChecker.ReadSite;
+import pascal.netx.compiler.io.Logger;
+import pascal.netx.compiler.model.circuit.cdc.CDCAssertion;
 import pascal.netx.compiler.model.circuit.cdc.DomainId;
 import pascal.netx.compiler.model.circuit.cdc.JointId;
 import pascal.netx.compiler.model.circuit.signal.*;
+import pascal.netx.compiler.model.type.BitType;
+import pascal.netx.compiler.utils.TypeCheckingException;
 import pascal.netx.util.lang.SourceLoc;
 
 import java.util.*;
@@ -17,6 +21,7 @@ import static pascal.netx.compiler.backend.analysis.circuit.cdc.CDCSketch.widthO
 
 final class ProofObligations implements CDCContract.Bounds {
     private final List<Conditional> conditional = new ArrayList<>();
+    private final HoldGuarantees holds;
     private final SourceTracer tracer;
     private final CDCDiagnostics diagnostics;
     private final Map<Wire, JointId> theta;
@@ -24,6 +29,7 @@ final class ProofObligations implements CDCContract.Bounds {
     private final Map<DomainId, List<List<Source>>> guarantees = new HashMap<>();
 
     ProofObligations(CDCSketch circuit, ClockDomains domains, Map<Wire, JointId> theta) {
+        this.holds = new HoldGuarantees(circuit);
         this.tracer = new SourceTracer(circuit, domains);
         this.diagnostics = new CDCDiagnostics(circuit);
         this.theta = theta;
@@ -41,8 +47,8 @@ final class ProofObligations implements CDCContract.Bounds {
         required.computeIfAbsent(site, _ -> new ArrayList<>()).add(input);
     }
 
-    private static List<Signal> flatten(Signal[] inputs) {
-        return Arrays.stream(inputs).flatMap(signal -> signal instanceof Composition composition
+    private static List<Signal> flatten(Collection<? extends Signal> inputs) {
+        return inputs.stream().flatMap(signal -> signal instanceof Composition composition
                 ? composition.flatten().stream() : Stream.of(signal)).toList();
     }
 
@@ -56,7 +62,7 @@ final class ProofObligations implements CDCContract.Bounds {
     @Override
     public void require(Signal clock, Signal... inputs) {
         var reader = reader(clock);
-        for (var input : flatten(inputs)) {
+        for (var input : flatten(Arrays.asList(inputs))) {
             if (input instanceof Value) {
                 continue;
             }
@@ -67,9 +73,50 @@ final class ProofObligations implements CDCContract.Bounds {
 
     @Override
     public void guarantee(Signal clock, Signal... inputs) {
-        var reader = reader(clock);
-        var sources = coordinates(reader, flatten(inputs), false);
+        guarantee(reader(clock), flatten(Arrays.asList(inputs)));
+    }
+
+    private void guarantee(DomainId reader, List<Signal> inputs) {
+        var sources = coordinates(reader, inputs, false);
         guarantees.computeIfAbsent(reader, _ -> new ArrayList<>()).add(sources);
+    }
+
+    void accept(CDCAssertion assertion) {
+        switch (assertion) {
+            case CDCAssertion.Hamming(var clock, var inputs, var loc) -> {
+                if (!tracer.domains().isClock(clock)) {
+                    throw error(loc, "hamming! expects a reader clock, got " + clock);
+                }
+                var words = flatten(inputs);
+                words.forEach(input -> checkData(input, loc));
+                guarantee(reader(clock), words);
+            }
+            case CDCAssertion.Hold(var data, var guard, var loc) -> {
+                checkData(data, loc);
+                checkData(guard, loc);
+                if (widthOf(guard) != 1 && widthOf(guard) != widthOf(data)) {
+                    throw error(loc, "hold! expects a scalar guard or one guard bit per data bit");
+                }
+                holds.add(Slice.of(data), Slice.of(guard));
+            }
+        }
+    }
+
+    private void checkData(Signal signal, SourceLoc loc) {
+        var wire = signal instanceof Access access ? access.base() : signal;
+        if (!(wire instanceof Wire base) || !(base.getType() instanceof BitType(int width))
+                || tracer.domains().isClock(base)) {
+            throw error(loc, "Expected a data wire or slice in CDC assertion, got " + signal);
+        }
+        if (signal instanceof Access(_, var selector)
+                && (selector.lsb() < 0 || selector.msb() >= width)) {
+            throw error(loc, "Invalid access in CDC assertion: " + signal);
+        }
+    }
+
+    private static TypeCheckingException error(SourceLoc loc, String message) {
+        Logger.error(loc, message);
+        return new TypeCheckingException(message);
     }
 
     private static boolean covers(List<Source> bound, List<Source> required) {
@@ -99,7 +146,7 @@ final class ProofObligations implements CDCContract.Bounds {
             bounds.add(new Sync(site.reader(), sources, inputs.getFirst().getSourceLoc(), diagnostics));
         });
         return Stream.<Obligation>concat(pending.values().stream().flatMap(Collection::stream),
-                conditional.stream()).toList();
+                conditional.stream().filter(bound -> !holds.covers(bound))).toList();
     }
 
     private record Read(Slice slice, SourceLoc location) {}

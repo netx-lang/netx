@@ -100,7 +100,9 @@ public final class TreeParser {
         var identifier = parseIdentifier(ctx.ID());
         var attributes = parseComponentAttributes(ctx);
         var type = parseComponentType(ctx.component_sig(), locationOf(ctx.getStart()));
-        var result = ComponentNode.of(identifier, type, attributes, parseElements(ctx.component_body().element()));
+        var result = ComponentNode.of(identifier, type, attributes,
+                parseElements(ctx.component_body().element()),
+                parseObligation(ctx.obligation()));
         return result.setSourceLoc(locationOf(ctx.getStart()));
     }
 
@@ -272,6 +274,7 @@ public final class TreeParser {
             case UnaryExprContext sub -> parseUnaryExpr(sub);
             case FieldExprContext sub -> parseFieldExpr(sub);
             case SymbolExprContext sub -> parseSymbolExpr(sub);
+            case AssertionExprContext sub -> parseAssertionExpr(sub);
             case NumberExprContext sub -> parseNumberExpr(sub);
             case StringExprContext sub -> parseStringExpr(sub);
             case AccessExprContext sub -> parseAccessExpr(sub);
@@ -283,6 +286,25 @@ public final class TreeParser {
             default -> throw new ShallNotReachHereError();
         };
         return result.setSourceLoc(locationOf(ctx.getStart()));
+    }
+
+    ExprNode parseObligation(ObligationContext ctx) {
+        if (ctx == null) {
+            return null;
+        }
+        return parseExpr(ctx.expression());
+    }
+
+    AssertionExpr parseAssertionExpr(AssertionExprContext ctx) {
+        var kind = switch (ctx.ID().getText()) {
+            case "hamming" -> AssertionExpr.Kind.HAMMING;
+            case "hold" -> AssertionExpr.Kind.HOLD;
+            default -> {
+                Logger.error(locationOf(ctx.getStart()), "Unknown CDC assertion {}!", ctx.ID().getText());
+                throw new ParseCancellationException();
+            }
+        };
+        return new AssertionExpr(kind, parseExpr(ctx.expression(0)), parseExpr(ctx.expression(1)));
     }
 
     SymbolExpr parseSymbolExpr(SymbolExprContext ctx) {

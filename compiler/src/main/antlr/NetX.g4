@@ -28,7 +28,7 @@ alias
     ;
 
 component
-    : 'component' ID attributes? (':' component_sig)? component_body
+    : 'component' ID attributes? (':' component_sig)? component_body obligation?
     ;
 
 interface
@@ -46,6 +46,10 @@ component_sig
 
 component_body
     : '{' element* '}'
+    ;
+
+obligation
+    : 'with' 'obligation' expression
     ;
 
 attributes
@@ -81,6 +85,7 @@ declaration_symbol
 
 expression
     : symbol                                                          # SymbolExpr
+    | ID '!' '(' expression ',' expression ')'                        # AssertionExpr
     | STRING                                                          # StringExpr
     | number                                                          # NumberExpr
     | '[' list ']'                                                    # ListExpr

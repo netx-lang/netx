@@ -95,8 +95,10 @@ class ProofObligationsTest {
     @Test
     void testConstantIsNotAClock() {
         var code = CROSSING.formatted("AND <> [EQ <> [x, 1'b1], y]");
-        var ex = assertThrows(TypeCheckingException.class, () -> pending(code, CDCContract.NONE));
-        assertTrue(ex.getMessage().contains("may glitch"), ex.getMessage());
+        var bounds = pending(code, CDCContract.NONE);
+        assertEquals(1, bounds.size());
+        var gate = assertInstanceOf(Conditional.class, bounds.getFirst());
+        assertEquals("cdc::A", gate.inputs().get(gate.index()).domain().toString());
     }
 
     @Test
@@ -158,8 +160,13 @@ class ProofObligationsTest {
                     p <> REGISTER(true) <> [b, AND <> [g, y]];
                 }
                 """;
-        var error = assertThrows(TypeCheckingException.class, () -> pending(code, CDCContract.NONE));
-        assertTrue(error.getMessage().contains("may glitch"), error.getMessage());
+        var output = CDCAnalysisTest.warnings(() -> {
+            var bounds = pending(code, CDCContract.NONE);
+            assertEquals(1, bounds.size());
+            assertEquals(Condition.ALL_HIGH, assertInstanceOf(Conditional.class, bounds.getFirst()).condition());
+        });
+        assertTrue(output.contains("Cross-domain AND"), output);
+        assertTrue(output.contains("may glitch"), output);
     }
 
     @Test

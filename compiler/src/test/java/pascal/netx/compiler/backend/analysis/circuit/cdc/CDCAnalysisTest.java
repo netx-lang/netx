@@ -1,6 +1,12 @@
 package pascal.netx.compiler.backend.analysis.circuit.cdc;
 
 import org.antlr.v4.runtime.CharStreams;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -28,6 +34,36 @@ class CDCAnalysisTest {
     private static final DomainId A = DomainId.named(Identifier.of("cdc"), "A");
     private static final DomainId B = DomainId.named(Identifier.of("cdc"), "B");
     private static final DomainId C = DomainId.named(Identifier.of("cdc"), "C");
+
+    static String warnings(Runnable action) {
+        var log = (Logger) LogManager.getLogger(pascal.netx.compiler.io.Logger.class);
+        var output = new StringBuilder();
+        var appender = new AbstractAppender("cdc-warnings", null, null, true, Property.EMPTY_ARRAY) {
+            @Override
+            public void append(LogEvent event) {
+                if (event.getLevel() == Level.WARN) {
+                    output.append(event.getMessage().getFormattedMessage());
+                }
+            }
+        };
+        var level = log.getLevel();
+        appender.start();
+        log.addAppender(appender);
+        log.setLevel(Level.WARN);
+        try {
+            action.run();
+            return output.toString();
+        } finally {
+            log.setLevel(level);
+            log.removeAppender(appender);
+            appender.stop();
+        }
+    }
+
+    private static void checkGlitch(String code, boolean expected) {
+        var output = warnings(() -> compiler(code).compile());
+        assertEquals(expected, output.contains("may glitch"), output);
+    }
 
     private static NXCompiler compiler(String code) {
         return NXBuilder.from(Configuration.asDefault()).load("application cdc;\n" + code);
@@ -101,9 +137,9 @@ class CDCAnalysisTest {
                     z <> SYNC <> [b, g];
                 }
                 """;
-        var error = assertThrows(TypeCheckingException.class, () -> compiler(code).compile());
-        assertTrue(error.getMessage().contains("SYNC requires stable data"), error.getMessage());
-        compiler(code.replace("[b, g]", "[b, REGISTER(true) <> [a, g]]")).compile();
+        var output = warnings(() -> compiler(code).compile());
+        assertTrue(output.contains("SYNC requires stable data"), output);
+        checkGlitch(code.replace("[b, g]", "[b, REGISTER(true) <> [a, g]]"), false);
     }
 
     @Test
@@ -118,10 +154,9 @@ class CDCAnalysisTest {
                     p <> SYNC <> [b, %s];
                 }
                 """;
-        compiler(code.formatted("r")).compile();
-        compiler(code.formatted("copy[1]")).compile();
-        var error = assertThrows(TypeCheckingException.class, () -> compiler(code.formatted("copy[0]")).compile());
-        assertTrue(error.getMessage().contains("may glitch"));
+        checkGlitch(code.formatted("r"), false);
+        checkGlitch(code.formatted("copy[1]"), false);
+        checkGlitch(code.formatted("copy[0]"), true);
     }
 
     @ParameterizedTest
@@ -140,9 +175,7 @@ class CDCAnalysisTest {
             var result = infer(code.formatted(amount, op));
             assertEquals(Set.of(B), result.types().gamma().uses(wire(result, "r")));
         }
-        var error = assertThrows(TypeCheckingException.class,
-                () -> compiler(code.formatted("r[1:0]", op)).compile());
-        assertTrue(error.getMessage().contains("may glitch"));
+        checkGlitch(code.formatted("r[1:0]", op), true);
     }
 
     @Test
@@ -158,14 +191,13 @@ class CDCAnalysisTest {
                     z <> SYNC <> [clk, shifted[%d]];
                 }
                 """;
-        compiler(code.formatted("SHL", 1, 0)).compile();
-        compiler(code.formatted("LSHR", 1, 3)).compile();
-        compiler(code.formatted("LSHR", 1, 0)).compile();
-        compiler(code.formatted("SHL", "40'h100000000", 3)).compile();
+        checkGlitch(code.formatted("SHL", 1, 0), false);
+        checkGlitch(code.formatted("LSHR", 1, 3), false);
+        checkGlitch(code.formatted("LSHR", 1, 0), false);
+        checkGlitch(code.formatted("SHL", "40'h100000000", 3), false);
         for (var input : List.of(code.formatted("SHL", 1, 1), code.formatted("LSHR", 1, 2),
                 code.formatted("ASHR", 1, 3), code.formatted("ASHR", 4, 0), code.formatted("LSHR", 0, 0))) {
-            var error = assertThrows(TypeCheckingException.class, () -> compiler(input).compile());
-            assertTrue(error.getMessage().contains("may glitch"));
+            checkGlitch(input, true);
         }
     }
 
@@ -454,14 +486,14 @@ class CDCAnalysisTest {
     @ParameterizedTest
     @ValueSource(strings = {"SYNC <> [clk, z]", "AS_BIT <> AS_CLK <> z"})
     void testInvertedGlitch(String consumer) {
-        var ex = assertThrows(TypeCheckingException.class, () -> infer("""
+        var output = warnings(() -> infer("""
                 component top : [clk, a, b] -> y {
                     wire clk of clock; wire a, b, y of bit(1);
                     auto z <> NOT <> AND <> [a, b];
                     y <> %s;
                 }
                 """.formatted(consumer)));
-        assertTrue(ex.getMessage().contains("may glitch"));
+        assertTrue(output.contains("may glitch"), output);
     }
 
     @Test
@@ -736,7 +768,7 @@ class CDCAnalysisTest {
 
     @Test
     void testClockGlitch() {
-        var error = assertThrows(TypeCheckingException.class, () -> infer("""
+        var output = warnings(() -> infer("""
                 component top : [clk, x, y] -> slow {
                     wire clk of clock(A); wire slow of clock(B);
                     wire x, y of bit(1);
@@ -744,7 +776,7 @@ class CDCAnalysisTest {
                     slow <> AS_CLK <> OR <> [r, y];
                 }
                 """));
-        assertTrue(error.getMessage().contains("AS_CLK requires stable data"));
+        assertTrue(output.contains("AS_CLK requires stable data"), output);
     }
 
     @Test

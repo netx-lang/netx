@@ -8,6 +8,7 @@ import pascal.netx.compiler.model.ast.expr.qualifier.FilterQualifier;
 import pascal.netx.compiler.model.ast.expr.qualifier.GeneratorQualifier;
 import pascal.netx.compiler.model.ast.expr.qualifier.Qualifier;
 import pascal.netx.compiler.model.circuit.*;
+import pascal.netx.compiler.model.circuit.cdc.CDCAssertion;
 import pascal.netx.compiler.model.circuit.cdc.JointId;
 import pascal.netx.compiler.model.circuit.expr.*;
 import pascal.netx.compiler.model.circuit.scope.ComponentScope;
@@ -83,6 +84,7 @@ public final class Evaluator {
             case UnaryExpr sub -> evaluateUnaryExpr(sub);
             case FieldExpr sub -> evaluateFieldExpr(sub);
             case AccessExpr sub -> evaluateAccessExpr(sub);
+            case AssertionExpr sub -> evaluateAssertion(sub);
             case BinaryExpr sub -> evaluateBinaryExpr(sub);
             case NumberExpr sub -> evaluateNumberExpr(sub);
             case StringExpr sub -> evaluateStringExpr(sub);
@@ -92,6 +94,23 @@ public final class Evaluator {
         };
         Logger.exitLoc();
         return result;
+    }
+
+    private CDCAssertion evaluateAssertion(AssertionExpr expr) {
+        var first = evaluate(expr.getFirst());
+        var second = evaluate(expr.getSecond());
+        var loc = expr.getSourceLoc();
+        return switch (expr.getKind()) {
+            case HAMMING -> {
+                if (!(first instanceof Wire clock)) {
+                    Logger.error(loc, "hamming! expects a clock as its first argument");
+                    throw new CompileCancellationException();
+                }
+                var inputs = castToEList(second).stream().map(Entities::requireData).toList();
+                yield new CDCAssertion.Hamming(clock, inputs, loc);
+            }
+            case HOLD -> new CDCAssertion.Hold(requireData(first), requireData(second), loc);
+        };
     }
 
     private Entity evaluateFieldExpr(FieldExpr expr) {

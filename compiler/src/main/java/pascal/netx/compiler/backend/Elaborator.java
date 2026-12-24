@@ -12,6 +12,7 @@ import pascal.netx.compiler.model.circuit.EList;
 import pascal.netx.compiler.model.circuit.Entity;
 import pascal.netx.compiler.model.circuit.Macro;
 import pascal.netx.compiler.model.circuit.Signature;
+import pascal.netx.compiler.model.circuit.cdc.CDCAssertion;
 import pascal.netx.compiler.model.circuit.cdc.JointId;
 import pascal.netx.compiler.model.circuit.expr.ComponentRef;
 import pascal.netx.compiler.model.circuit.scope.ComponentScope;
@@ -138,10 +139,24 @@ public record Elaborator(PackageScope scope, PackageNode node, Configuration con
             Logger.startComponent(def.getIdentifier(), def.getSourceLoc());
             def.getElements().forEach(this::buildElement);
             switch (def) {
-                case ComponentNode node -> buildComponentIO(node);
+                case ComponentNode node -> {
+                    buildComponentIO(node);
+                    if (node.getObligations() != null) {
+                        buildAssertions(node.getObligations());
+                    }
+                }
                 case InterfaceNode node -> buildInterfaceIO(node);
             }
             Logger.finishComponent();
+        }
+
+        private void buildAssertions(ExprNode expr) {
+            var value = evaluator.evaluate(expr);
+            if (!(value instanceof EList list) || !list.stream().allMatch(CDCAssertion.class::isInstance)) {
+                Logger.error(expr.getSourceLoc(), "Expected a flat list of CDC assertions after 'with obligation'");
+                throw new CompileCancellationException();
+            }
+            scope.setAssertions(list.stream().map(CDCAssertion.class::cast).toList());
         }
 
         private void buildComponentIO(ComponentNode node) {
