@@ -19,6 +19,14 @@ record CDCDiagnostics(CDCSketch circuit) {
         return describe(List.of(new Source(slice, List.of())));
     }
 
+    String assertion(Slice slice) {
+        return label(displayIdentifier(slice.wire()).name(), slice);
+    }
+
+    String assertion(Source source) {
+        return assertion(source.slice());
+    }
+
     TypeCheckingException divergence(DomainId reader, Source bit, SourceLoc first, SourceLoc second) {
         var source = describe(List.of(bit));
         var message = "CDC divergence in %s: %s is sampled twice at %s and %s"

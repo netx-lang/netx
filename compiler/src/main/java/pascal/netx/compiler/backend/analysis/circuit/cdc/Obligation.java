@@ -8,6 +8,7 @@ import pascal.netx.util.lang.SourceLoc;
 
 import java.util.List;
 import java.util.StringJoiner;
+import java.util.stream.Collectors;
 
 sealed interface Obligation {
     DomainId reader();
@@ -25,8 +26,11 @@ sealed interface Obligation {
         @Override
         public String diagnostic() {
             return format(reader, """
+                    hamming!(%s, [%s])
                     At each active edge, at most one bit may change across the following wires.
-                    - %s""".formatted(diagnostics.describe(sources)));
+                    - %s""".formatted(reader, sources.stream()
+                    .map(diagnostics::assertion)
+                    .collect(Collectors.joining(", ")), diagnostics.describe(sources)));
         }
     }
 
@@ -67,9 +71,23 @@ sealed interface Obligation {
             };
         }
 
+        private String assertion(List<String> localInputs) {
+            if (localInputs.size() == 1) {
+                return "hold!(%s, %s)".formatted(diagnostics.assertion(data()), localInputs.getFirst());
+            }
+            return "hold!(%s, [%s])".formatted(diagnostics.assertion(data()),
+                    String.join(", ", localInputs));
+        }
+
         @Override
         public String diagnostic() {
             var body = new StringJoiner("\n");
+            var localInputs = inputs.stream()
+                    .filter(input -> reader.equals(input.domain()))
+                    .map(input -> diagnostics.assertion(input.source()))
+                    .distinct()
+                    .toList();
+            body.add(assertion(localInputs));
             body.add("Check %s at every global step, including steps between clock edges.".formatted(gate));
             body.add(condition().message);
             body.add("- Data input %d: %s".formatted(index + 1, diagnostics.describe(data())));

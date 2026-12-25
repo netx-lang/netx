@@ -187,6 +187,7 @@ class ProofObligationsTest {
             var bound = assertInstanceOf(Conditional.class, bounds.get(i));
             assertEquals(2 * i, bound.index());
             var warning = bound.diagnostic();
+            assertTrue(warning.contains("hold!(") && warning.contains(", y)"), warning);
             assertTrue(warning.contains("low in the preceding step"), warning);
             assertTrue(warning.contains("Local input 2: y at test.nx:"), warning);
             assertTrue(warning.contains("\n\t- Local input 4: y at test.nx:"), warning);
@@ -298,6 +299,7 @@ class ProofObligationsTest {
     void testSliceGuarantee() {
         var bound = single(pending(SLICES, CDCContract.NONE));
         assertEquals(1, bound.sources().size());
+        assertTrue(bound.diagnostic().contains("hamming!(cdc::B, [x[2:1]])"));
         assertTrue(bound.diagnostic().endsWith("\n\t- x[2:1] at test.nx:4:9"));
         assertTrue(pending(SLICES, (scope, bounds) ->
                 bounds.guarantee(scope.getInputs().getFirst(), scope.getInputs().getLast())).isEmpty());
