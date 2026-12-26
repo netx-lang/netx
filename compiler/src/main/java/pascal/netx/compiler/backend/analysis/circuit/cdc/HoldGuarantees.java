@@ -89,7 +89,8 @@ final class HoldGuarantees {
             boolean polarity = part.high;
             var drivers = circuit.drivers(enable.wire());
             while (drivers.size() == 1 && drivers.getFirst().builtin() == NOT) {
-                enable = circuit.aliasSource(drivers.getFirst().backward(enable));
+                var input = Objects.requireNonNull(drivers.getFirst().backward(enable));
+                enable = circuit.aliasSource(input);
                 polarity = !polarity;
                 drivers = circuit.drivers(enable.wire());
             }
@@ -102,7 +103,6 @@ final class HoldGuarantees {
                 pending.push(new Hold(project(source, 0, split), project(enable, 0, split),
                         polarity, part.offset, split));
             } else if (source.width() == 1 && enable.width() > 1) {
-                // The same source bit must hold under each of the distinct lane guards.
                 for (int i = 0; i < enable.width(); i++) {
                     result.add(new Hold(source, project(enable, i, 1), polarity, part.offset + i, 1));
                 }

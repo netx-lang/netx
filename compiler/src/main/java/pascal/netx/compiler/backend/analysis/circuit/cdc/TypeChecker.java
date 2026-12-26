@@ -13,7 +13,6 @@ import pascal.netx.util.lang.Identifier;
 import java.util.HashMap;
 import java.util.Map;
 
-import static pascal.netx.compiler.backend.analysis.circuit.cdc.TypeEnvironment.Kind.CLOCK;
 import static pascal.netx.compiler.backend.analysis.circuit.cdc.TypeEnvironment.Kind.MAY_GLITCH_BIT;
 import static pascal.netx.util.lang.BuiltinComponent.*;
 
