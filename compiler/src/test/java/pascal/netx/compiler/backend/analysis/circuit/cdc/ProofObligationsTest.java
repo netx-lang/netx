@@ -66,6 +66,68 @@ class ProofObligationsTest {
     }
 
     @Test
+    void downstreamMaskAndFanout() {
+        var code = """
+                component top : [a,b,d,e,f] -> [p,q] {
+                    wire a of clock(A); wire b of clock(B);
+                    wire d,e,f,p,q of bit(1);
+                    auto x <> REGISTER(true) <> [a,d];
+                    auto sel <> REGISTER(true) <> [b,e];
+                    auto en <> REGISTER(true) <> [b,f];
+                    auto slot <> AND <> [x,sel];
+                    p <> REGISTER(true) <> [b,AND <> [slot,en]];
+                    q <> REGISTER(true) <> [b,%s];
+                } with obligation [hold!(x,en)]
+                """;
+        assertTrue(pending(code.formatted("AND <> [en,slot]"), CDCContract.NONE).isEmpty());
+        for (var second : List.of("slot", "OR <> [en,slot]")) {
+            var result = pending(code.formatted(second), CDCContract.NONE);
+            assertEquals(1, result.size());
+            assertTrue(((Conditional) result.getFirst()).guards().isEmpty());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"AND, true", "NAND, true", "OR, false", "NOR, false"})
+    void onlyEarlierOperandsCanMaskLaterOnes(String gate, boolean high) {
+        for (var first : List.of("AND", "OR")) {
+            var second = first.equals("AND") ? "OR" : "AND";
+            var expr = "%s <> [%s <> [x,y], %s <> [x,y]]".formatted(gate, first, second);
+            var bounds = pending(CROSSING.formatted(expr), CDCContract.NONE);
+            assertEquals(2, bounds.size());
+            for (var bound : bounds) {
+                var check = assertInstanceOf(Conditional.class, bound);
+                if (check.gate().name().equals(first)) {
+                    assertTrue(check.guards().isEmpty());
+                } else {
+                    assertEquals(1, check.guards().size());
+                    assertEquals(high, check.guards().getFirst().high());
+                    assertTrue(check.diagnostic().contains("Observation requires " + first + " at"),
+                            check::diagnostic);
+                }
+            }
+        }
+    }
+
+    @Test
+    void sharedOperandCannotMaskItself() {
+        var code = CROSSING.formatted("AND <> [slot,slot]")
+                .replace("p <> REGISTER", "auto slot <> AND <> [x,y]; p <> REGISTER");
+        var bounds = pending(code, CDCContract.NONE);
+        assertEquals(1, bounds.size());
+        assertTrue(assertInstanceOf(Conditional.class, bounds.getFirst()).guards().isEmpty());
+    }
+
+    @Test
+    void localCombinationalMaskCanPrecedeCrossing() {
+        for (var pins : List.of("[AND <> [x,y], AND <> [y,y]]", "[AND <> [y,y], AND <> [x,y]]")) {
+            var check = crossing("AND <> " + pins);
+            assertEquals(1, check.guards().size());
+            assertTrue(check.guards().getFirst().high());
+        }
+    }
+
+    @Test
     void testNestedGate() {
         var bound = crossing("OR <> [AND <> [x, y], y]");
         assertEquals(Condition.ALL_HIGH, bound.condition());

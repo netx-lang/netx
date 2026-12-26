@@ -40,6 +40,18 @@ final class HoldGuarantees {
         if (byData.isEmpty()) {
             return false;
         }
+        var data = bound.inputs().get(bound.index()).pin();
+        var covered = new BitSet();
+        for (var guard : bound.guards()) {
+            for (var read : trace(data, guard.signal(), guard.high())) {
+                for (var fact : byData.getOrDefault(read.data.wire(), List.of())) {
+                    fact.cover(read, covered);
+                }
+            }
+        }
+        if (covered.nextClearBit(0) >= data.width()) {
+            return true;
+        }
         boolean high;
         switch (bound.condition()) {
             case ALL_HIGH -> high = true;
@@ -49,8 +61,6 @@ final class HoldGuarantees {
             }
         }
 
-        var data = bound.inputs().get(bound.index()).pin();
-        var covered = new BitSet();
         for (var input : bound.inputs()) {
             if (!input.domain().equals(bound.reader())) {
                 continue;

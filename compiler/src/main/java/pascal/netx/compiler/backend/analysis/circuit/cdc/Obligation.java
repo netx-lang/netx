@@ -52,7 +52,7 @@ sealed interface Obligation {
     }
 
     record Conditional(DomainId reader, BuiltinComponent gate, List<Operand> inputs,
-                       int index, CDCDiagnostics diagnostics) implements Obligation {
+                       int index, CDCDiagnostics diagnostics, List<Observation.Literal> guards) implements Obligation {
         @Override
         public SourceLoc location() {
             return inputs.get(index).pin().wire().getSourceLoc();
@@ -87,7 +87,14 @@ sealed interface Obligation {
                     .map(input -> diagnostics.assertion(input.source()))
                     .distinct()
                     .toList();
-            body.add(assertion(localInputs));
+            if (guards.isEmpty()) {
+                body.add(assertion(localInputs));
+            } else {
+                body.add("Observation requires " + guards.stream()
+                        .map(g -> diagnostics.describe(g.signal()) + (g.high() ? " = 1" : " = 0"))
+                        .collect(Collectors.joining(" AND ")) + " in the preceding step.");
+                body.add("Only under this condition apply the following check.");
+            }
             body.add("Check %s at every global step, including steps between clock edges.".formatted(gate));
             body.add(condition().message);
             body.add("- Data input %d: %s".formatted(index + 1, diagnostics.describe(data())));

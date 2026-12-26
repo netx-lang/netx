@@ -118,6 +118,11 @@ final class CDCSketch {
     }
 
     private final List<Wire> gates = new ArrayList<>();
+    private final Set<Wire> exposed = new HashSet<>();
+
+    boolean exposed(Wire wire) {
+        return exposed.contains(wire);
+    }
     private final Set<Wire> wires = new LinkedHashSet<>();
     private final List<Edge> edges = new ArrayList<>();
     private final Map<Wire, List<Edge>> incoming = new HashMap<>();
@@ -128,6 +133,13 @@ final class CDCSketch {
     record Constant(Slice output, BitVector value) {}
 
     CDCSketch(PackageScope pack) {
+        for (var output : pack.getTop().getOutputs()) {
+            if (output instanceof Composition c) {
+                exposed.addAll(c.flatten());
+            } else if (!(output instanceof Value)) {
+                exposed.add(Slice.of(output).wire());
+            }
+        }
         pack.forEachSubComponent(this::collect);
         var literals = constants.values().stream().flatMap(Collection::stream).map(Constant::output).toList();
         constantInputs = propagate(literals, Edge::preservesStability);

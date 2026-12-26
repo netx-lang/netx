@@ -33,13 +33,14 @@ record TypeChecker(ClockDomains domains, TypeEnvironment gamma,
                 obligations.add(checkSync(edge, syncStages), edge.from());
             }
         }
+        var observation = new Observation(circuit, gamma);
         for (var output : circuit.gates()) {
-            checkGate(circuit, output, obligations);
+            checkGate(circuit, output, obligations, observation);
         }
         return obligations;
     }
 
-    private void checkGate(CDCSketch circuit, Wire output, ProofObligations obligations) {
+    private void checkGate(CDCSketch circuit, Wire output, ProofObligations obligations, Observation observation) {
         var local = gamma.definition(output);
         var edges = circuit.drivers(output);
         var gate = edges.getFirst().builtin();
@@ -79,7 +80,7 @@ record TypeChecker(ClockDomains domains, TypeEnvironment gamma,
                 Logger.warn(pin.getSourceLoc(), "Cross-domain {} requires stable data. {} in {} may glitch when read in {}.",
                         gate, name, input.domain(), local);
             }
-            obligations.add(new Obligation.Conditional(local, gate, inputs, i, diagnostics));
+            obligations.add(new Obligation.Conditional(local, gate, inputs, i, diagnostics, observation.at(output)));
         }
     }
 
