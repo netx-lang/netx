@@ -12,7 +12,6 @@ import pascal.netx.compiler.model.circuit.signal.Signal;
 import pascal.netx.compiler.utils.CompileCancellationException;
 
 import java.util.*;
-import java.util.stream.Stream;
 
 import static pascal.netx.compiler.model.circuit.Entities.requireData;
 import static pascal.netx.compiler.model.circuit.Utils.compilerOf;
@@ -56,8 +55,8 @@ final class Connector {
     private Port connectDecoratedExpr(DecoratedExpr expr) {
         var port = connect(expr.operand());
         return switch (expr.decorator()) {
-            case BLOCK_IN -> Port.ofBlast(List.of(), port.output);
-            case BLOCK_OUT -> Port.ofBlast(port.input, List.of());
+            case BLOCK_IN -> new Port(List.of(), port.output);
+            case BLOCK_OUT -> new Port(port.input, List.of());
             case NON_BLOCK -> port;
         };
     }
@@ -100,7 +99,7 @@ final class Connector {
             scope.assigns().add(lhs.input().get(i), rhs.output().get(i));
         }
 
-        return Port.ofBlast(rhs.input(), lhs.output());
+        return new Port(rhs.input(), lhs.output());
     }
 
     private Port connectByName(ComponentScope inst, NamedPortExpr connection, boolean isInput) {
@@ -108,50 +107,56 @@ final class Connector {
     }
 
     private Port connectParallelExpr(ParallelExpr parallelExpr) {
-        List<Signal> output = new LinkedList<>(), input = new LinkedList<>();
+        List<Signal> output = new ArrayList<>(), input = new ArrayList<>();
         for (var sub : parallelExpr.exprs()) {
             var port = connect(sub);
             output.addAll(port.output());
             input.addAll(port.input());
         }
-        return Port.ofBlast(input, output);
+        return new Port(input, output);
     }
 
     private Port connectInstanceRef(SignalRef ref) {
-        var inst = List.of(ref.getInstance());
         if (ref.getArgList() != null) {
             Logger.error("Unexpected attributes in instance reference {}", ref.getInstance());
             throw new CompileCancellationException();
         }
-        if (ref.getInstance() instanceof Data) {
-            return Port.ofBlast(inst, inst);
-        } else {
-            return Port.ofBlast(List.of(), inst);
-        }
+        var signals = Port.blast(ref.getInstance());
+        return new Port(ref.getInstance() instanceof Data ? signals : List.of(), signals);
     }
 
+    // Ports contain no arrays. Combining ports preserves this invariant.
     private record Port(List<Signal> input, List<Signal> output) {
-        public static Port ofBlast(List<Signal> input, List<Signal> output) {
-            return new Port(blast(input), blast(output));
-        }
-
         public static Port ofBlast(ComponentScope scope) {
-            return ofBlast(scope.getInputs(), scope.getOutputs());
+            return new Port(blast(scope.getInputs()), blast(scope.getOutputs()));
         }
 
         public static Port ofEmpty() {
             return new Port(List.of(), List.of());
         }
 
-        private static List<Signal> blast(List<Signal> input) {
-            return input.stream().flatMap(Port::blast).toList();
+        private static List<Signal> blast(List<? extends Signal> signals) {
+            for (var signal : signals) {
+                if (signal instanceof Array) {
+                    var flat = new ArrayList<Signal>(signals.size());
+                    appendSignals(signals, flat);
+                    return flat;
+                }
+            }
+            return List.copyOf(signals);
         }
 
-        private static Stream<Signal> blast(Signal sig) {
-            if (sig instanceof Array arr) {
-                return arr.getElements().stream().flatMap(Port::blast);
-            } else {
-                return Stream.of(sig);
+        private static List<Signal> blast(Signal signal) {
+            return signal instanceof Array array ? blast(array.getElements()) : List.of(signal);
+        }
+
+        private static void appendSignals(List<? extends Signal> signals, List<Signal> flat) {
+            for (var signal : signals) {
+                if (signal instanceof Array array) {
+                    appendSignals(array.getElements(), flat);
+                } else {
+                    flat.add(signal);
+                }
             }
         }
     }
@@ -238,9 +243,9 @@ final class Connector {
                 }
             }
             if (isInput) {
-                return Port.ofBlast(List.of(), inst.getOutputs());
+                return new Port(List.of(), Port.blast(inst.getOutputs()));
             } else {
-                return Port.ofBlast(inst.getInputs(), List.of());
+                return new Port(Port.blast(inst.getInputs()), List.of());
             }
         }
 
@@ -250,7 +255,7 @@ final class Connector {
                 var namedPort = requireData(inst.getEvaluator().evaluate(entry.port()));
 
                 if (namedPort instanceof Composition composition) {
-                    compAssigns.put(composition, Port.blast(targetOf(conn)));
+                    compAssigns.put(composition, targetOf(conn));
                 } else {
                     assigns.put(requireData(namedPort), exactTargetOf(conn));
                 }
@@ -275,7 +280,7 @@ final class Connector {
 
         private void assignForComposition(Composition composition) {
             var targetList = getListOrDefault(composition);
-            var portList = Port.blast(composition).toList();
+            var portList = Port.blast(composition);
             int size = Utils.requireEqSize(portList, targetList,
                     "Bundle or array port with size mismatch for " + composition);
             for (int i = 0; i < size; ++i) {

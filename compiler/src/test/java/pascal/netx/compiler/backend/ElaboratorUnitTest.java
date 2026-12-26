@@ -317,6 +317,25 @@ class ElaboratorUnitTest {
     }
 
     @Test
+    void testMixedNestedArrayPorts() {
+        var circuit = """
+                component top : [a, rows, z] -> [out] {
+                    wire a, rows[2][2], z of bit(1);
+                    wire out of bit(6);
+                    out <> packBits <> %s;
+                }
+                component packBits : [x, matrix, y] -> [result] {
+                    wire x, matrix[2][2], y of bit(1);
+                    wire result of bit(6);
+                    result <> CONCAT(6) <> [x, matrix[0][0], matrix[0][1], matrix[1][0], matrix[1][1], y];
+                }
+                """;
+        var explicit = circuit.formatted("[a, rows[0][0], rows[0][1], rows[1][0], rows[1][1], z]");
+        testSugar(explicit, circuit.formatted("[a, rows, z]"));
+        testSugar(explicit, circuit.formatted("{ y: z, matrix: rows, x: a }"));
+    }
+
+    @Test
     void testNamedArrayConnection() {
         var expected = """
                 component top : [arr] -> [b] {
