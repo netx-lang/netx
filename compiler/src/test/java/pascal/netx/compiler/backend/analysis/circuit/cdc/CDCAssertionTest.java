@@ -144,6 +144,74 @@ class CDCAssertionTest {
             }
             """;
 
+    private static final String BANK = """
+            component top : [a, b, d, e] -> p {
+                wire a of clock(A); wire b of clock(B);
+                wire d, e of bit(4);
+                wire x[4], p[4] of bit(4);
+                auto mask <> REGISTER(true) <> [b, e];
+                for i in [0..4] {
+                    x[i] <> REGISTER(true) <> [a, d];
+                    p[i] <> REGISTER(true) <> [b, AND <> [x[i], CAST <> mask[i]]];
+                }
+            }
+            """;
+
+    @Test
+    void testIndexedHolds() {
+        var code = BANK + "with obligation [hold!(x[1], mask[1])]";
+        assertEquals(3, pending(code).size());
+        var output = CDCAnalysisTest.warnings(() -> CDCAnalysisTest.analysis(compiler(code)).analyze());
+        assertEquals(1, output.split("CDC check required", -1).length - 1, output);
+        assertTrue(output.contains("[0..1] ++ [2..4] (3 holds)"), output);
+        assertTrue(output.contains("x[i]"), output);
+        assertTrue(output.contains("mask[i]"), output);
+    }
+
+    @Test
+    void testSharedMaskKeepsItsIndex() {
+        var code = BANK.replace("mask[i]", "mask[0]");
+        var output = CDCAnalysisTest.warnings(() -> CDCAnalysisTest.analysis(compiler(code)).analyze());
+        assertTrue(output.contains("[0..4] (4 holds)"), output);
+        assertTrue(output.contains("mask[0]"), output);
+    }
+
+    @Test
+    void testSeparateReadInstances() {
+        var code = """
+                component top : [a, b, d, e] -> [p, q] {
+                    wire a of clock(A); wire b of clock(B);
+                    wire d, e of bit(4);
+                    wire x[4], p[2], q[2] of bit(4);
+                    auto mask <> REGISTER(true) <> [b, e];
+                    for i in [0..4] {
+                        x[i] <> REGISTER(true) <> [a, d];
+                    }
+                    p <> bank <> [b, x[0], x[1], mask[0], mask[1]];
+                    q <> bank <> [b, x[2], x[3], mask[2], mask[3]];
+                }
+                component bank : [b, x[0], x[1], en[0], en[1]] -> p {
+                    auto b;
+                    wire x[2], p[2] of bit(4);
+                    wire en[2] of bit(1);
+                    for i in [0..2] {
+                        p[i] <> REGISTER(true) <> [b, AND <> [x[i], CAST <> en[i]]];
+                    }
+                }
+                """;
+        var output = CDCAnalysisTest.warnings(() -> CDCAnalysisTest.analysis(compiler(code)).analyze());
+        assertEquals(3, output.split("CDC check required", -1).length - 1, output);
+        assertTrue(output.contains("[0..2] (2 holds)"), output);
+        assertFalse(output.contains("[0..4]"), output);
+    }
+
+    @Test
+    void testPermutedMaskDoesNotFold() {
+        var code = BANK.replace("mask[i]", "mask[3-i]");
+        var output = CDCAnalysisTest.warnings(() -> CDCAnalysisTest.analysis(compiler(code)).analyze());
+        assertEquals(4, output.split("CDC check required", -1).length - 1, output);
+    }
+
     @Test
     void testChildHold() {
         var code = """

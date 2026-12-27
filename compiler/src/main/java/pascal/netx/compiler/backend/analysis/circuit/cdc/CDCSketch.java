@@ -169,29 +169,32 @@ final class CDCSketch {
     /** Follow wiring to a producer. A replicated sign bit is a single
      * source. Keep composite words intact when they have multiple sources. */
     Slice aliasSource(Slice slice) {
-        while (true) {
-            Slice source = null;
-            int covered = 0;
-            for (var edge : drivers(slice.wire())) {
-                if (!edge.pass()) {
-                    return slice;
-                }
-                var part = edge.output().intersect(slice);
-                if (part == null) {
-                    continue;
-                }
-                var input = edge.backward(part);
-                if (source != null && (source.width() != 1 || !source.equals(input))) {
-                    return slice;
-                }
-                source = input;
-                covered += part.width();
-            }
-            if (source == null || covered != slice.width()) {
-                return slice;
-            }
+        Slice source;
+        while ((source = aliasStep(slice)) != null) {
             slice = source;
         }
+        return slice;
+    }
+
+    @Nullable Slice aliasStep(Slice slice) {
+        Slice source = null;
+        int covered = 0;
+        for (var edge : drivers(slice.wire())) {
+            if (!edge.pass()) {
+                return null;
+            }
+            var part = edge.output().intersect(slice);
+            if (part == null) {
+                continue;
+            }
+            var input = edge.backward(part);
+            if (source != null && (source.width() != 1 || !source.equals(input))) {
+                return null;
+            }
+            source = input;
+            covered += part.width();
+        }
+        return covered == slice.width() ? source : null;
     }
 
     List<Constant> constants(Wire wire) {

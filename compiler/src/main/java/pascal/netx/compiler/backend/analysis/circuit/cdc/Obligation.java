@@ -89,14 +89,8 @@ sealed interface Obligation {
                     .toList();
             if (guards.isEmpty()) {
                 body.add(assertion(localInputs));
-            } else {
-                body.add("Observation requires " + guards.stream()
-                        .map(g -> diagnostics.describe(g.signal()) + (g.high() ? " = 1" : " = 0"))
-                        .collect(Collectors.joining(" AND ")) + " in the preceding step.");
-                body.add("Only under this condition apply the following check.");
             }
-            body.add("Check %s at every global step, including steps between clock edges.".formatted(gate));
-            body.add(condition().message);
+            describeCheck(body);
             body.add("- Data input %d: %s".formatted(index + 1, diagnostics.describe(data())));
             for (int i = 0; i < inputs.size(); i++) {
                 var input = inputs.get(i);
@@ -105,6 +99,26 @@ sealed interface Obligation {
                 }
             }
             return format(reader, body.toString());
+        }
+
+        String indexedDiagnostic(String indices, int count, String data, String local) {
+            var body = new StringJoiner("\n");
+            body.add("For each i in %s (%d holds)".formatted(indices, count));
+            describeCheck(body);
+            body.add("- Data input %d: %s".formatted(index + 1, data));
+            body.add("- Local input %d: %s".formatted(2 - index, local));
+            return format(reader, body.toString());
+        }
+
+        private void describeCheck(StringJoiner body) {
+            if (!guards.isEmpty()) {
+                body.add("Observation requires " + guards.stream()
+                        .map(g -> diagnostics.describe(g.signal()) + (g.high() ? " = 1" : " = 0"))
+                        .collect(Collectors.joining(" AND ")) + " in the preceding step.");
+                body.add("Only under this condition apply the following check.");
+            }
+            body.add("Check %s at every global step, including steps between clock edges.".formatted(gate));
+            body.add(condition().message);
         }
     }
 }

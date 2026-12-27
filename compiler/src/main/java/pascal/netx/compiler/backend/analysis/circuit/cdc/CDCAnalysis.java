@@ -26,8 +26,17 @@ public final class CDCAnalysis extends CircuitAnalysis {
     }
 
     public void analyze(CDCContract contract) {
-        for (var bound : check(contract)) {
-            Logger.warn(bound.location(), bound.diagnostic());
+        var pending = check(contract);
+        for (int i = 0; i < pending.size();) {
+            var bound = pending.get(i);
+            var group = IndexedHolds.match(pending, i);
+            if (group == null) {
+                Logger.warn(bound.location(), bound.diagnostic());
+                i++;
+            } else {
+                Logger.warn(bound.location(), group.diagnostic());
+                i += group.size();
+            }
         }
     }
 
