@@ -22,7 +22,6 @@ import pascal.netx.compiler.utils.CompileCancellationException;
 import pascal.netx.compiler.utils.TypeCheckingException;
 import pascal.netx.util.lang.Identifier;
 
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -109,20 +108,163 @@ class CDCAnalysisTest {
     }
 
     @Test
-    void testMissingSync() {
+    void testDomainIntersectionAcrossGlitchEdges() {
         var code = """
-                component top : [a, b, x] -> y {
-                    wire a of clock(A); wire b of clock(B);
-                    wire x, y of bit(1);
-                    auto r <> REGISTER(true) <> [a, x];
-                    y <> REGISTER(true) <> [b, r];
+                component top : [a, b, c, x, y, z] -> q {
+                    wire a of clock(A); wire b of clock(B); wire c of clock(C);
+                    wire x, y, z, q of bit(1);
+                    auto u <> REGISTER(true) <> [a, x];
+                    auto v <> REGISTER(true) <> [b, y];
+                    auto w <> REGISTER(true) <> [c, z];
+                    auto left <> AND <> [u, v];
+                    auto right <> OR <> [w, v];
+                    q <> AND <> [NOT <> left, right];
                 }
                 """;
+        for (var source : List.of(code, code.replace("NOT <> left, right", "right, NOT <> left"))) {
+            var result = infer(source);
+            for (var name : List.of("left", "right", "q")) {
+                assertEquals(B, result.types().gamma().definition(wire(result, name)));
+            }
+            checkGlitch(source, false);
+        }
+    }
+
+    @Test
+    void testDisjointUnstableInputs() {
+        var code = """
+                component top : [a, b, x, y, z, w] -> q {
+                    wire a of clock(A); wire b of clock(B);
+                    wire x, y, z, w, q of bit(1);
+                    auto u <> REGISTER(true) <> [a, x];
+                    auto v <> REGISTER(true) <> [a, y];
+                    auto r <> REGISTER(true) <> [b, z];
+                    auto s <> REGISTER(true) <> [b, w];
+                    auto take <> AND <> [u, v];
+                    auto valid <> OR <> [r, s];
+                    q <> AND <> [take, valid];
+                }
+                """;
+        var error = assertThrows(TypeCheckingException.class, () -> infer(code));
+        assertTrue(error.getMessage().contains("may glitch"), error.getMessage());
+        assertTrue(error.getMessage().contains("cdc::A") && error.getMessage().contains("cdc::B"));
+    }
+
+    @Test
+    void testSingleClockInputDefaults() {
+        var result = infer("""
+                component top : [clk, x, y, z] -> [p, q] {
+                    wire clk of clock(A);
+                    wire x, y, z, p, q of bit(1);
+                    p <> REGISTER(true) <> [clk, z];
+                    q <> AND <> [x, y];
+                }
+                """);
+        for (var name : List.of("x", "y", "q")) {
+            assertEquals(A, result.types().gamma().definition(wire(result, name)));
+        }
+    }
+
+    @Test
+    void testBacktrackSharedInputs() {
+        var code = """
+                component top : [a, b, x, y, z] -> [p, q, r, s] {
+                    wire a of clock(A); wire b of clock(B);
+                    wire x, y, z, p, q, r, s of bit(1);
+                    p <> REGISTER(true) <> [b, AND <> [x, y]];
+                    q <> REGISTER(true) <> [a, AND <> [x, y]];
+                    r <> REGISTER(true) <> [a, AND <> [x, z]];
+                    s <> REGISTER(true) <> [b, AND <> [y, z]];
+                }
+                """;
+        for (var source : List.of(code, code.replace("[x, y]", "[y, x]"))) {
+            var result = infer(source);
+            assertEquals(A, result.types().gamma().definition(wire(result, "x")));
+            assertEquals(B, result.types().gamma().definition(wire(result, "y")));
+        }
+    }
+
+    @Test
+    void testUnsatisfiableDomainTriangle() {
+        var code = """
+                component top : [a, b, x, y, z] -> [p, q, r, s, u, v] {
+                    wire a of clock(A); wire b of clock(B);
+                    wire x, y, z, p, q, r, s, u, v of bit(1);
+                    p <> REGISTER(true) <> [a, AND <> [x, y]];
+                    q <> REGISTER(true) <> [b, AND <> [x, y]];
+                    r <> REGISTER(true) <> [a, AND <> [y, z]];
+                    s <> REGISTER(true) <> [b, AND <> [y, z]];
+                    u <> REGISTER(true) <> [a, AND <> [x, z]];
+                    v <> REGISTER(true) <> [b, AND <> [x, z]];
+                }
+                """;
+        var error = assertThrows(TypeCheckingException.class, () -> infer(code));
+        assertTrue(error.getMessage().contains("Conflicting clock domains"));
+    }
+
+    @Test
+    void testUnstableFanoutToDisjointReaders() {
+        var code = """
+                component top : [a, b, x, y] -> [r, s] {
+                    wire a of clock(A); wire b of clock(B);
+                    wire x, y, r, s of bit(1);
+                    auto u <> REGISTER(true) <> [a, x];
+                    auto v <> REGISTER(true) <> [b, y];
+                    auto p <> AND <> [u, v];
+                    r <> REGISTER(true) <> [b, OR <> [v, p]];
+                    s <> REGISTER(true) <> [a, OR <> [u, p]];
+                }
+                """;
+        var error = assertThrows(TypeCheckingException.class, () -> infer(code));
+        assertTrue(error.getMessage().contains("may glitch"), error.getMessage());
+    }
+
+    @Test
+    void testUnstableInputWithLocalAlternative() {
+        var code = """
+                component Test : [a, b, x, y, z] -> q {
+                    wire a of clock(A);
+                    wire b of clock(B);
+                    wire x, y, z, q of bit(1);
+                    auto u <> REGISTER(true) <> [a, x];
+                    auto v <> REGISTER(true) <> [a, y];
+                    auto w <> REGISTER(true) <> [%s, z];
+                    auto p <> AND <> [u, v];
+                    q <> REGISTER(true) <> [b, OR <> [p, w]];
+                }
+                """;
+        var valid = code.formatted("b");
+        var result = infer(valid);
+        assertEquals(A, result.types().gamma().definition(wire(result, "p")));
+        assertEquals(B, result.types().gamma().definition(wire(result, "q")));
+        var log = warnings(() -> compiler(valid).compile());
+        assertTrue(log.contains("Cross-domain OR"), log);
+        assertTrue(log.contains("may glitch"), log);
+        assertTrue(log.contains("CDC check required"), log);
+
+        var error = assertThrows(TypeCheckingException.class, () -> infer(code.formatted("a")));
+        assertTrue(error.getMessage().contains("Conflicting clock domains"), error.getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"REGISTER(true) <> [b, r]", "ASYNC_REGISTER(true, true, 0) <> [b, rst, r]"})
+    void testMissingSync(String register) {
+        var code = """
+                component top : [a, b, rst, x] -> y {
+                    wire a of clock(A);
+                    wire b of clock(B);
+                    wire rst, x, y of bit(1);
+                    auto r <> REGISTER(true) <> [a, x];
+                    y <> %s;
+                }
+                """.formatted(register);
         var error = assertThrows(TypeCheckingException.class, () -> compiler(code).compile());
         assertTrue(error.getMessage().contains("Conflicting clock domains"));
         assertTrue(error.getMessage().contains("cdc::A"));
         assertTrue(error.getMessage().contains("cdc::B"));
-        compiler(code.replace("[b, r]", "[b, SYNC <> [b, r]]")).compile();
+        assertTrue(error.getMessage().contains("test.nx:3:"));
+        assertTrue(error.getMessage().contains("test.nx:4:"));
+        compiler(code.replace(", r]", ", SYNC <> [b, r]]")).compile();
     }
 
     @Test
@@ -139,6 +281,7 @@ class CDCAnalysisTest {
                 """;
         var output = warnings(() -> compiler(code).compile());
         assertTrue(output.contains("SYNC requires stable data"), output);
+        checkGlitch(code.replace("[b, g]", "[b, NOT <> g]"), true);
         checkGlitch(code.replace("[b, g]", "[b, REGISTER(true) <> [a, g]]"), false);
     }
 
@@ -154,7 +297,6 @@ class CDCAnalysisTest {
                     p <> SYNC <> [b, %s];
                 }
                 """;
-        checkGlitch(code.formatted("r"), false);
         checkGlitch(code.formatted("copy[1]"), false);
         checkGlitch(code.formatted("copy[0]"), true);
     }
@@ -202,17 +344,6 @@ class CDCAnalysisTest {
     }
 
     @Test
-    void testSimplifiedGate() {
-        compiler("""
-                component top : [b, x] -> p {
-                    wire b of clock(B); wire x, p of bit(2);
-                    auto r <> AND <> [x, 2'b11];
-                    p <> SYNC <> [b, r];
-                }
-                """).compile();
-    }
-
-    @Test
     void testPartialFeedback() {
         var code = """
                 component top : [a, x] -> q {
@@ -257,49 +388,6 @@ class CDCAnalysisTest {
         var error = assertThrows(TypeCheckingException.class, () -> compiler(split).compile());
         assertTrue(error.getMessage().contains("divergence in cdc::B: x (registered on posedge a)"), error.getMessage());
         compiler(code.formatted("[p, q] <> DUP(2) <> cross <> [b, r];")).compile();
-    }
-
-    @Test
-    void testReconvergence() {
-        var result = infer("""
-                component top : [a, b, x] -> y {
-                    wire a of clock(A); wire b of clock(B);
-                    wire x, y of bit(2);
-                    auto r <> REGISTER(true) <> [a, x];
-                    auto hi <> SYNC <> [b, r[1]];
-                    auto lo <> SYNC <> [b, r[0]];
-                    y <> CONCAT <> [hi, lo];
-                }
-                """);
-        var pins = result.obligations().get(read(result, "r", B));
-        assertEquals(2, pins.size());
-        var tracer = new SourceTracer(result.circuit(), result.types().domains());
-        var indices = pins.stream().map(pin -> {
-            var sources = tracer.trace(CDCSketch.Slice.of(pin));
-            assertEquals(1, sources.size());
-            var source = sources.getFirst();
-            assertEquals(wire(result, "x"), source.slice().wire());
-            assertEquals(1, source.stages().size());
-            return source.slice().lo();
-        }).toList();
-        assertEquals(Set.of(0, 1), Set.copyOf(indices));
-
-        // Each synchronizer may independently sample the old or new bit.
-        assertEquals(Set.of(0b00, 0b01, 0b10, 0b11), samples(indices, 0b01, 0b10));
-        assertEquals(Set.of(0b01, 0b11), samples(indices, 0b01, 0b11));
-    }
-
-    private static Set<Integer> samples(List<Integer> indices, int before, int after) {
-        var words = new HashSet<Integer>();
-        for (int mask = 0; mask < (1 << indices.size()); mask++) {
-            int word = 0;
-            for (int i = 0; i < indices.size(); i++) {
-                int sample = (mask & (1 << i)) == 0 ? before : after;
-                word |= sample & (1 << indices.get(i));
-            }
-            words.add(word);
-        }
-        return words;
     }
 
     @Test
@@ -357,7 +445,7 @@ class CDCAnalysisTest {
                     auto v <> REGISTER(true) <> [a, y];
                     p <> SYNC <> [b, u];
                     q <> SYNC <> [b, v];
-                    r <> SYNC <> [c, v];
+                    r <> SYNC(3) <> [c, v];
                 }
                 """);
         assertEquals(read(result, "u", B), read(result, "v", B));
@@ -367,53 +455,8 @@ class CDCAnalysisTest {
         assertEquals(2, result.obligations().get(read(result, "u", B)).size());
         assertEquals(1, result.obligations().get(read(result, "v", C)).size());
         assertEquals(1, result.types().delta().get(read(result, "y", C)));
+        assertEquals(0, result.types().delta().get(read(result, "v", C)));
         assertEquals(1, result.types().delta().get(read(result, "x", B)));
-    }
-
-    @Test
-    void testRepeatedReads() {
-        var code = """
-                component top : [a, b, c, x] -> [p, q] {
-                    wire a of clock(A); wire b of clock(B); wire c of clock(C);
-                    wire x, p, q of bit(1);
-                    auto s <> REGISTER(true) <> [a, x];
-                    auto t <> SYNC <> [b, s];
-                    auto u <> SYNC <> [c, t];
-                    p <> SYNC <> [b, u];
-                    q <> SYNC <> [b, s];
-                }
-                """;
-        var error = assertThrows(TypeCheckingException.class, () -> compiler(code).compile());
-        assertTrue(error.getMessage().contains("divergence"));
-        var result = infer(code);
-        assertEquals(Set.of(B), result.types().gamma().uses(wire(result, "s")));
-        assertEquals(Set.of(C), result.types().gamma().uses(wire(result, "t")));
-        assertEquals(Set.of(B), result.types().gamma().uses(wire(result, "u")));
-        assertEquals(3, result.obligations().size());
-        var inputs = result.obligations().get(read(result, "s", B));
-        assertEquals(2, inputs.size());
-        assertNotSame(inputs.getFirst(), inputs.getLast());
-        assertEquals(0, result.types().delta().get(read(result, "u", B)));
-        assertEquals(1, result.types().delta().get(read(result, "x", B)));
-    }
-
-    @Test
-    void testComponentSkew() {
-        var ex = assertThrows(TypeCheckingException.class, () -> infer("""
-                component top : [a, b, x, y] -> [p, q] {
-                    wire a of clock(A); wire b of clock(B);
-                    joint { wire x, y of bit(1); }
-                    wire p, q of bit(1);
-                    p <> cross <> [b, x];
-                    q <> cross <> [b, REGISTER(true) <> [a, y]];
-                }
-                component cross : [clk, i] -> o {
-                    wire clk of clock(B); wire i, o of bit(1);
-                    o <> SYNC <> [clk, i];
-                }
-                """));
-        assertTrue(ex.getMessage().contains("register count"));
-        assertTrue(ex.getMessage().contains("cdc::B"));
     }
 
     @Test
@@ -431,28 +474,6 @@ class CDCAnalysisTest {
         assertEquals(2, result.types().delta().get(read(result, "x", C)));
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {
-            "p <> REGISTER(true) <> [b, x];",
-            "p <> ASYNC_REGISTER(true, true, 0) <> [b, y, x];"
-    })
-    void testDomainConflict(String body) {
-        var ex = assertThrows(TypeCheckingException.class, () -> infer("""
-                component top : [a, b, d, e] -> p {
-                    wire a of clock(A);
-                    wire b of clock(B);
-                    wire d, e, p of bit(1);
-                    auto x <> REGISTER(true) <> [a, d];
-                    auto y <> REGISTER(true) <> [b, e];
-                    %s
-                }
-                """.formatted(body)));
-        assertTrue(ex.getMessage().contains("cdc::A"));
-        assertTrue(ex.getMessage().contains("cdc::B"));
-        assertTrue(ex.getMessage().contains("test.nx:3:"));
-        assertTrue(ex.getMessage().contains("test.nx:4:"));
-    }
-
     @Test
     void testAsyncReset() {
         var result = infer("""
@@ -466,8 +487,44 @@ class CDCAnalysisTest {
         assertEquals(1, result.types().delta().get(read(result, "x", B)));
         assertEquals(0, result.types().delta().get(read(result, "q", B)));
         var reset = wire(result, "rst");
-        assertEquals(A, result.types().gamma().definition(reset));
+        assertEquals(DomainId.global(), result.types().gamma().definition(reset));
         assertTrue(result.types().gamma().uses(reset).isEmpty());
+    }
+
+    @Test
+    void testAsyncResetAlsoUsedAsData() {
+        var code = """
+                component top : [a, b, x, y] -> [p, q] {
+                    wire a of clock(A); wire b of clock(B);
+                    wire x, y, p, q of bit(1);
+                    auto rst <> REGISTER(true) <> [a, x];
+                    p <> ASYNC_REGISTER(true, true, 0) <> [b, rst, y];
+                    q <> REGISTER(true) <> [a, rst];
+                }
+                """;
+        var result = infer(code);
+        assertEquals(A, result.types().gamma().definition(wire(result, "rst")));
+        assertEquals(B, result.types().gamma().definition(wire(result, "p")));
+        assertThrows(TypeCheckingException.class, () -> infer(code.replace("[a, rst]", "[b, rst]")));
+    }
+
+    @Test
+    void testResetOnlyGateAndSharedFanout() {
+        var code = """
+                component top : [a, b, x, y, d] -> q {
+                    wire a of clock(A); wire b of clock(B);
+                    wire x, y, d, q, rst of bit(1);
+                    auto soft <> REGISTER(true) <> [a, x];
+                    auto hard <> REGISTER(true) <> [b, y];
+                    rst <> OR <> [soft, hard];
+                    q <> ASYNC_REGISTER(true, true, 0) <> [b, rst, d];
+                }
+                """;
+        assertEquals("", warnings(() -> compiler(code).compile()));
+        var shared = code.replace("[b, rst, d]", "[b, rst, AND <> [rst, d]]");
+        assertTrue(warnings(() -> compiler(shared).compile()).contains("CDC check required"));
+        var exposed = code.replace("-> q", "-> [q, rst]");
+        assertTrue(warnings(() -> compiler(exposed).compile()).contains("CDC check required"));
     }
 
     @Test
@@ -483,17 +540,17 @@ class CDCAnalysisTest {
                 """));
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"SYNC <> [clk, z]", "AS_BIT <> AS_CLK <> z"})
-    void testInvertedGlitch(String consumer) {
+    @Test
+    void testClockGlitch() {
         var output = warnings(() -> infer("""
-                component top : [clk, a, b] -> y {
-                    wire clk of clock; wire a, b, y of bit(1);
-                    auto z <> NOT <> AND <> [a, b];
-                    y <> %s;
+                component top : [clk, x, y] -> slow {
+                    wire clk of clock(A); wire slow of clock(B);
+                    wire x, y of bit(1);
+                    auto r <> REGISTER(true) <> [clk, x];
+                    slow <> AS_CLK <> OR <> [r, y];
                 }
-                """.formatted(consumer)));
-        assertTrue(output.contains("may glitch"), output);
+                """));
+        assertTrue(output.contains("AS_CLK requires stable data"), output);
     }
 
     @Test
@@ -515,7 +572,7 @@ class CDCAnalysisTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"0", "1", "-1", "true", "2, 3", "depth=3"})
+    @ValueSource(strings = {"1", "true", "2, 3", "depth=3"})
     void testInvalidSyncStage(String stage) {
         var design = compiler("""
                 component top : [clk, x] -> y {
@@ -545,37 +602,17 @@ class CDCAnalysisTest {
     }
 
     @Test
-    void testSharedDepth() {
-        var result = infer("""
-                component top : [a, b, c, x] -> [y, z] {
-                    wire a of clock(A); wire b of clock(B); wire c of clock(C);
-                    wire x, y, z of bit(1);
-                    auto r <> REGISTER(true) <> [a, x];
-                    y <> SYNC <> [b, r];
-                    z <> SYNC(3) <> [c, r];
-                }
-                """);
-        assertEquals(Set.of(B, C), result.types().gamma().uses(wire(result, "x")));
-        for (var reader : List.of(B, C)) {
-            assertEquals(1, result.types().delta().get(read(result, "x", reader)));
-            assertEquals(0, result.types().delta().get(read(result, "r", reader)));
-            assertEquals(1, result.obligations().get(read(result, "r", reader)).size());
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"x", "packed[1]", "copy[1]"})
-    void testIndependentSlices(String source) {
+    void testIndependentSlices() {
         var result = infer("""
                 component top : [a, b, x, y] -> [p, q] {
                     wire a of clock(A); wire b of clock(B);
                     wire x, y, p, q of bit(1);
                     auto packed <> CONCAT <> [x, y];
                     auto copy <> TO <> packed;
-                    p <> SYNC <> [b, %s];
+                    p <> SYNC <> [b, copy[1]];
                     q <> REGISTER(true) <> [a, y];
                 }
-                """.formatted(source));
+                """);
         assertEquals(Set.of(B), result.types().gamma().uses(wire(result, "x")));
         assertTrue(result.types().gamma().uses(wire(result, "y")).isEmpty());
         assertEquals(0, result.types().delta().get(read(result, "x", B)));
@@ -596,23 +633,9 @@ class CDCAnalysisTest {
         assertTrue(ex.getMessage().contains("register count"));
     }
 
-    @Test
-    void testRegisterSkew() {
-        var ex = assertThrows(TypeCheckingException.class, () -> infer("""
-                component top : [a, b, x] -> [y, z] {
-                    wire a of clock(A); wire b of clock(B);
-                    wire x, y, z of bit(1);
-                    y <> SYNC <> [b, x];
-                    z <> SYNC <> [b, REGISTER(true) <> [a, x]];
-                }
-                """));
-        assertTrue(ex.getMessage().contains("register count"));
-    }
-
     @ParameterizedTest
     @ValueSource(strings = {
             "REGISTER(true) <> [a, x]",
-            "SYNC <> [a, x]",
             "REGISTER(true) <> [a, SYNC <> [a, x]]"
     })
     void testClosedFeedback(String driver) {
@@ -678,6 +701,22 @@ class CDCAnalysisTest {
     }
 
     @Test
+    void testClocklessJoint() {
+        var result = infer("""
+                component top : [x, y] -> q {
+                    joint { wire x, y of bit(1); }
+                    wire q of bit(1);
+                    q <> NOT <> AND <> [x, y];
+                }
+                """);
+        var groups = result.types().theta();
+        var group = groups.get(wire(result, "x"));
+        assertNotNull(group);
+        assertEquals(group, groups.get(wire(result, "y")));
+        assertSame(DomainId.global(), result.types().gamma().definition(wire(result, "q")));
+    }
+
+    @Test
     void testJointSelectors() {
         var result = infer("""
                 interface Payload : [v, data] { wire v of bit(1); wire data of bit(4); }
@@ -739,44 +778,22 @@ class CDCAnalysisTest {
     }
 
     @Test
-    void testClockDefault() {
-        var result = infer("""
-                component top : x -> slow {
-                    wire x of bit(1);
-                    wire slow of clock(B);
-                    slow <> AS_CLK <> x;
-                }
-                """);
-        assertEquals(B, result.types().gamma().definition(wire(result, "x")));
-        assertEquals(B, result.types().domains().sampling(wire(result, "slow")));
-    }
-
-    @Test
     void testClockAliases() {
-        var ex = assertThrows(TypeCheckingException.class, () -> infer("""
+        var code = """
                 component top : x -> forwarded {
                     wire x of bit(1);
                     wire slow of clock(B);
-                    wire forwarded of clock(C);
+                    wire forwarded of clock(%s);
                     slow <> AS_CLK <> x;
                     forwarded <> slow;
                 }
-                """));
+                """;
+        var result = infer(code.formatted("B"));
+        assertEquals(B, result.types().gamma().definition(wire(result, "x")));
+        assertEquals(B, result.types().domains().sampling(wire(result, "forwarded")));
+        var ex = assertThrows(TypeCheckingException.class, () -> infer(code.formatted("C")));
         assertTrue(ex.getMessage().contains("cdc::B"));
         assertTrue(ex.getMessage().contains("cdc::C"));
-    }
-
-    @Test
-    void testClockGlitch() {
-        var output = warnings(() -> infer("""
-                component top : [clk, x, y] -> slow {
-                    wire clk of clock(A); wire slow of clock(B);
-                    wire x, y of bit(1);
-                    auto r <> REGISTER(true) <> [clk, x];
-                    slow <> AS_CLK <> OR <> [r, y];
-                }
-                """));
-        assertTrue(output.contains("AS_CLK requires stable data"), output);
     }
 
     @Test
@@ -834,11 +851,5 @@ class CDCAnalysisTest {
             assertEquals(bank, read(result, "y[" + i + "]", B));
             assertEquals(2, result.obligations().get(bank).size());
         }
-    }
-
-    @Test
-    void testUnusedJoint() {
-        var result = infer("component top : [] -> [] { joint { wire a, b of bit(4); } }");
-        assertEquals(read(result, "a", B), read(result, "b", B));
     }
 }

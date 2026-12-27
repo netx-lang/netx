@@ -61,9 +61,19 @@ final class ClockDomains {
         });
 
         defaults.forEach(sources::putIfAbsent);
-        var gates = new GateInference(sources);
+        var clocksInUse = circuit.wires().stream().filter(this::isClock)
+                .map(this::declaration).distinct().toList();
+        if (!clocksInUse.isEmpty() && resolved(clocksInUse.getFirst())
+                && clocksInUse.stream().allMatch(pin -> pin.getDomain().equals(clocksInUse.getFirst().getDomain()))) {
+            for (var input : circuit.inputs()) {
+                if (!isClock(input) && theta.containsKey(input)) {
+                    sources.putIfAbsent(groupOf(groups, input), clocksInUse.getFirst());
+                }
+            }
+        }
+        var gates = new GateInference(circuit, sources);
         for (var output : circuit.gates()) {
-            gates.add(circuit, output, wire -> groupOf(groups, wire), unstable);
+            gates.add(output, wire -> groupOf(groups, wire), unstable);
         }
         gates.solve();
         for (var id : groups.elements()) {

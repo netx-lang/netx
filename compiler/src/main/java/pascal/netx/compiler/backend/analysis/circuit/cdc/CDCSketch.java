@@ -119,6 +119,11 @@ final class CDCSketch {
 
     private final List<Wire> gates = new ArrayList<>();
     private final Set<Wire> exposed = new HashSet<>();
+    private final Set<Wire> inputs = new LinkedHashSet<>();
+
+    Set<Wire> inputs() {
+        return Collections.unmodifiableSet(inputs);
+    }
 
     boolean exposed(Wire wire) {
         return exposed.contains(wire);
@@ -133,6 +138,13 @@ final class CDCSketch {
     record Constant(Slice output, BitVector value) {}
 
     CDCSketch(PackageScope pack) {
+        for (var input : pack.getTop().getInputs()) {
+            if (input instanceof Composition c) {
+                inputs.addAll(c.flatten());
+            } else if (!(input instanceof Value)) {
+                inputs.add(Slice.of(input).wire());
+            }
+        }
         for (var output : pack.getTop().getOutputs()) {
             if (output instanceof Composition c) {
                 exposed.addAll(c.flatten());
@@ -141,8 +153,33 @@ final class CDCSketch {
             }
         }
         pack.forEachSubComponent(this::collect);
+        retainObservedLogic();
         var literals = constants.values().stream().flatMap(Collection::stream).map(Constant::output).toList();
         constantInputs = propagate(literals, Edge::preservesStability);
+    }
+
+    private void retainObservedLogic() {
+        var live = new HashSet<>(exposed);
+        for (var edge : edges) {
+            if (edge.sequential()) {
+                live.add(edge.to());
+                live.add(edge.clock());
+            }
+        }
+        var queue = new ArrayDeque<>(live);
+        while (!queue.isEmpty()) {
+            for (var edge : drivers(queue.remove())) {
+                if (live.add(edge.from())) {
+                    queue.add(edge.from());
+                }
+            }
+        }
+        wires.removeIf(wire -> !live.contains(wire) && incoming.containsKey(wire));
+        gates.retainAll(live);
+        edges.removeIf(edge -> !live.contains(edge.to()));
+        for (var edge : edges) {
+            outgoing.computeIfAbsent(edge.from(), _ -> new ArrayList<>()).add(edge);
+        }
     }
 
     Set<Wire> wires() {
@@ -276,7 +313,6 @@ final class CDCSketch {
         }
         edges.add(edge);
         incoming.computeIfAbsent(edge.to(), _ -> new ArrayList<>()).add(edge);
-        outgoing.computeIfAbsent(edge.from(), _ -> new ArrayList<>()).add(edge);
     }
 
     private void collectSignal(Signal signal) {
@@ -321,12 +357,9 @@ final class CDCSketch {
         var pins = component.getInputs();
         var output = Slice.of(component.getOutputs().getFirst());
         switch (builtin) {
-            case REGISTER, ASYNC_REGISTER, SYNC -> {
-                if (builtin == ASYNC_REGISTER) {
-                    connect(new Edge(Slice.of(pins.get(1)), builtin, output));
-                }
-                connect(new Edge(Slice.of(pins.getLast()), builtin, output, (Clock) pins.getFirst()));
-            }
+            // Asynchronous reset delivery is outside the CDC model.
+            case REGISTER, ASYNC_REGISTER, SYNC ->
+                    connect(new Edge(Slice.of(pins.getLast()), builtin, output, (Clock) pins.getFirst()));
             case CONCAT -> {
                 int lo = 0;
                 for (var pin : pins.reversed()) {

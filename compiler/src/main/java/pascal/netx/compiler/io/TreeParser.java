@@ -304,7 +304,11 @@ public final class TreeParser {
                 throw new ParseCancellationException();
             }
         };
-        return new AssertionExpr(kind, parseExpr(ctx.expression(0)), parseExpr(ctx.expression(1)));
+        if (kind == AssertionExpr.Kind.HAMMING && ctx.expression().size() != 2) {
+            Logger.error(locationOf(ctx.getStart()), "hamming! expects a clock and data");
+            throw new ParseCancellationException();
+        }
+        return new AssertionExpr(kind, parseExprList(ctx.expression()));
     }
 
     SymbolExpr parseSymbolExpr(SymbolExprContext ctx) {

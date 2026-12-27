@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.BitSet;
 
 import static pascal.netx.compiler.backend.analysis.circuit.cdc.CDCSketch.widthOf;
+import static pascal.netx.util.lang.BuiltinComponent.ASYNC_REGISTER;
 import static pascal.netx.util.lang.BuiltinComponent.SYNC;
 
 final class ZeroAnalysis {
@@ -18,7 +19,8 @@ final class ZeroAnalysis {
 
     private static void addSources(CDCSketch circuit, Wire wire, ArrayList<Slice> sources) {
         var drivers = circuit.drivers(wire);
-        if (drivers.isEmpty() || drivers.stream().anyMatch(edge -> !propagates(edge))) {
+        if (drivers.isEmpty() || drivers.getFirst().builtin() == ASYNC_REGISTER
+                || drivers.stream().anyMatch(edge -> !propagates(edge))) {
             sources.add(Slice.of(wire));
             return;
         }

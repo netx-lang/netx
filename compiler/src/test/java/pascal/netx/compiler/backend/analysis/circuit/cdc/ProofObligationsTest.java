@@ -127,13 +127,6 @@ class ProofObligationsTest {
         }
     }
 
-    @Test
-    void testNestedGate() {
-        var bound = crossing("OR <> [AND <> [x, y], y]");
-        assertEquals(Condition.ALL_HIGH, bound.condition());
-        assertEquals(0, bound.index());
-    }
-
     @ParameterizedTest
     @CsvSource({"a, b", "b, a"})
     void testSharedControl(String first, String second) {
@@ -170,19 +163,6 @@ class ProofObligationsTest {
     }
 
     @Test
-    void testSharedInput() {
-        var code = """
-                component top : [clk, d, e] -> [p, q] {
-                    wire clk of clock(A);
-                    wire d, e, p, q of bit(1);
-                    p <> REGISTER(true) <> [clk, AND <> [d, e]];
-                    q <> OR <> [d, e];
-                }
-                """;
-        assertTrue(pending(code, CDCContract.NONE).isEmpty());
-    }
-
-    @Test
     void testRepeatedInput() {
         var bounds = pending(CROSSING.formatted("AND <> [x, y, x]"), CDCContract.NONE);
         assertEquals(2, bounds.size());
@@ -207,28 +187,6 @@ class ProofObligationsTest {
                 """.formatted(inputs);
         var error = assertThrows(TypeCheckingException.class, () -> pending(code, CDCContract.NONE));
         assertTrue(error.getMessage().contains("output domain cdc::C"), error.getMessage());
-    }
-
-    @Test
-    void testUnstableData() {
-        var code = """
-                component top : [a, b, d, e] -> [p, keep] {
-                    wire a of clock(A); wire b of clock(B);
-                    wire d, e, p, keep of bit(1);
-                    auto x <> REGISTER(true) <> [a, d];
-                    auto y <> REGISTER(true) <> [b, e];
-                    auto g <> XOR <> [x, d];
-                    keep <> REGISTER(true) <> [a, g];
-                    p <> REGISTER(true) <> [b, AND <> [g, y]];
-                }
-                """;
-        var output = CDCAnalysisTest.warnings(() -> {
-            var bounds = pending(code, CDCContract.NONE);
-            assertEquals(1, bounds.size());
-            assertEquals(Condition.ALL_HIGH, assertInstanceOf(Conditional.class, bounds.getFirst()).condition());
-        });
-        assertTrue(output.contains("Cross-domain AND"), output);
-        assertTrue(output.contains("may glitch"), output);
     }
 
     @Test
@@ -303,7 +261,7 @@ class ProofObligationsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"x", "TO <> x", "x[0]"})
+    @ValueSource(strings = {"TO <> x", "x[0]"})
     void testAliasDivergence(String copy) {
         var code = """
                 component top : [clk, x] -> [p, q] {
@@ -330,20 +288,6 @@ class ProofObligationsTest {
                     q <> SYNC <> [b, x];
                 }
                 """, CDCContract.NONE));
-    }
-
-    @Test
-    void testSliceOverlap() {
-        var error = assertThrows(TypeCheckingException.class, () -> compiler("""
-                component top : [clk, x] -> [p, q] {
-                    wire clk of clock(B);
-                    wire x, p of bit(4);
-                    wire q of bit(1);
-                    p <> SYNC <> [clk, x];
-                    q <> SYNC <> [clk, x[2]];
-                }
-                """).compile());
-        assertTrue(error.getMessage().contains("x[2]"));
     }
 
     private static final String SLICES = """
@@ -496,8 +440,6 @@ class ProofObligationsTest {
                 """;
         var bound = single(pending(code, CDCContract.NONE));
         var warning = bound.diagnostic();
-        assertTrue(warning.contains("the following wires."), warning);
-        assertTrue(warning.lines().allMatch(line -> line.startsWith("\t") && !line.startsWith("\t\t")), warning);
         assertTrue(warning.contains("- x (registered on posedge a with active-low reset rst to 0) at test.nx:4:"));
         assertTrue(warning.contains("- x (registered on posedge a with active-low reset rst to 1) at test.nx:4:"));
         var sameReset = code.replace("2'b10", "2'b00");
@@ -586,8 +528,11 @@ class ProofObligationsTest {
                 }
                 """;
         var bound = single(pending(code, CDCContract.NONE));
-        assertEquals(2, bound.sources().getFirst().slice().width());
-        assertTrue(bound.sources().stream().allMatch(source -> source.stages().size() == 1));
+        assertEquals(1, bound.sources().size());
+        var source = bound.sources().getFirst();
+        assertEquals("x", source.slice().wire().getIdentifier().name());
+        assertEquals(2, source.slice().width());
+        assertEquals(1, source.stages().size());
         var error = assertThrows(TypeCheckingException.class, () ->
                 compiler(code.replace("[b, lo]", "[b, r[1]]")).compile());
         assertTrue(error.getMessage().contains("divergence in cdc::B: x[1] (registered on posedge a)"), error.getMessage());

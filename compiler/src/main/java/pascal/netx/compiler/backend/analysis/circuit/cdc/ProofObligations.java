@@ -93,11 +93,13 @@ final class ProofObligations implements CDCContract.Bounds {
             }
             case CDCAssertion.Hold(var data, var guard, var loc) -> {
                 checkData(data, loc);
-                checkData(guard, loc);
-                if (widthOf(guard) != 1 && widthOf(guard) != widthOf(data)) {
-                    throw error(loc, "hold! expects a scalar guard or one guard bit per data bit");
+                if (guard != null) {
+                    checkData(guard, loc);
+                    if (widthOf(guard) != 1 && widthOf(guard) != widthOf(data)) {
+                        throw error(loc, "hold! expects a scalar guard or one guard bit per data bit");
+                    }
                 }
-                holds.add(Slice.of(data), Slice.of(guard));
+                holds.add(Slice.of(data), guard == null ? null : Slice.of(guard));
             }
         }
     }

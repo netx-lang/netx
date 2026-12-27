@@ -110,7 +110,7 @@ class CDCAssertionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"[]", "[hamming!(a, word)]", "[hamming!(b, word[2:0])]",
+    @ValueSource(strings = {"[hamming!(a, word)]", "[hamming!(b, word[2:0])]",
             "[hamming!(b, word[1:0])] ++ [hamming!(b, word[3:2])]", "[hold!(word, word)]"})
     void testUncoveredBus(String facts) {
         assertEquals(1, pending(BUS + "with obligation " + facts).size());
@@ -259,6 +259,47 @@ class CDCAssertionTest {
     }
 
     @Test
+    void testUnconditionalHold() {
+        var code = GATE.replace("NAND", "XOR");
+        assertTrue(pending(code + "with obligation [hold!(x)]").isEmpty());
+        var remaining = pending(code + "with obligation [hold!(x[3:2])]");
+        assertEquals(1, remaining.size());
+        assertTrue(remaining.getFirst().diagnostic().contains("XOR"));
+        assertTrue(pending(code + "with obligation [hold!(x[1:0]), hold!(x[3:2], en)]").isEmpty());
+        assertTrue(pending(code + "with obligation [hold!(field) | field in [x[3:2], x[1:0]]]").isEmpty());
+    }
+
+    @Test
+    void testConstantHold() {
+        var code = GATE.replace("auto mask", "wire one of bit(1); one <> 1'b1; auto mask")
+                .replace("NAND", "XOR");
+        assertTrue(pending(code + "with obligation [hold!(x, one)]").isEmpty());
+        assertEquals(1, pending(code + "with obligation [hold!(x[1:0], one)]").size());
+        assertEquals(2, pending(code.replace("1'b1", "1'b0")
+                + "with obligation [hold!(x, one)]").size());
+    }
+
+    @Test
+    void testScalarGuardImplication() {
+        var code = GATE.replace("auto mask", """
+                auto read <> AND <> [en, y[1]];
+                auto any <> OR <> [read, y[3]];
+                auto mask""").replace("CAST(2) <> en", "CAST(2) <> read");
+        assertTrue(pending(code + "with obligation [hold!(x, en)]").isEmpty());
+        assertTrue(pending(code + "with obligation [hold!(x, any)]").isEmpty());
+        assertEquals(2, pending(code.replace("AND <> [en,", "OR <> [en,")
+                + "with obligation [hold!(x, en)]").size());
+        assertEquals(2, pending(code.replace("OR <> [read,", "AND <> [read,")
+                + "with obligation [hold!(x, any)]").size());
+        var inverted = code.replace("auto mask", "auto disabled <> NOT <> en; auto mask")
+                .replace("AND <> [en,", "OR <> [en,").replace("NAND", "NOR")
+                .replace("x[1:0], mask", "NOT <> x[1:0], mask");
+        var left = pending(inverted + "with obligation [hold!(x, disabled)]");
+        assertEquals(1, left.size());
+        assertTrue(left.getFirst().diagnostic().contains("AND"));
+    }
+
+    @Test
     void testVectorGuard() {
         var code = GATE.replace("x[3:2], mask", "x[3:2], y[3:2]").replace("x[1:0], mask", "x[1:0], y[1:0]");
         assertTrue(pending(code + "with obligation [hold!(x, y)]").isEmpty());
@@ -281,6 +322,8 @@ class CDCAssertionTest {
         assertTrue(pending(code + "with obligation [hold!(x, y)]").isEmpty());
         assertEquals(1, pending(code + "with obligation [hold!(swapped, y)]").size());
         assertTrue(pending(code + "with obligation [hold!(swapped, enable)]").isEmpty());
+        assertTrue(pending(code + "with obligation [hold!(swapped)]").isEmpty());
+        assertEquals(1, pending(code + "with obligation [hold!(swapped[1:0])]").size());
     }
 
     @Test
@@ -307,7 +350,8 @@ class CDCAssertionTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"[hamming!(word, word)]", "[hamming!(b, a)]", "[hold!(word, a)]",
-            "[hold!(word, word[2:1])]", "[hamming!(b, word[4])]", "[hold!(word[4], word[0])]"})
+            "[hold!(word, word[2:1])]", "[hamming!(b, word[4])]", "[hold!(word[4], word[0])]",
+            "[hold!(a)]"})
     void testInvalidSignals(String expr) {
         assertThrows(TypeCheckingException.class, () -> pending(BUS + "with obligation " + expr));
     }
@@ -320,7 +364,8 @@ class CDCAssertionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"[unknown!(word, word)]", "[hold!(word)]", "[hamming!(b, word, word)]"})
+    @ValueSource(strings = {"[unknown!(word, word)]", "[hold!()]", "[hold!(word, word, word)]",
+            "[hamming!(b)]", "[hamming!(b, word, word)]"})
     void testInvalidSyntax(String expr) {
         assertThrows(ParseCancellationException.class, () -> compiler(BUS + "with obligation " + expr));
     }

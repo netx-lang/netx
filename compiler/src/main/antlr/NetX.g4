@@ -85,7 +85,7 @@ declaration_symbol
 
 expression
     : symbol                                                          # SymbolExpr
-    | ID '!' '(' expression ',' expression ')'                        # AssertionExpr
+    | ID '!' '(' expression (',' expression)? ')'                     # AssertionExpr
     | STRING                                                          # StringExpr
     | number                                                          # NumberExpr
     | '[' list ']'                                                    # ListExpr

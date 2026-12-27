@@ -97,8 +97,8 @@ public final class Evaluator {
     }
 
     private CDCAssertion evaluateAssertion(AssertionExpr expr) {
-        var first = evaluate(expr.getFirst());
-        var second = evaluate(expr.getSecond());
+        var args = expr.getArguments();
+        var first = evaluate(args.getFirst());
         var loc = expr.getSourceLoc();
         return switch (expr.getKind()) {
             case HAMMING -> {
@@ -106,10 +106,11 @@ public final class Evaluator {
                     Logger.error(loc, "hamming! expects a clock as its first argument");
                     throw new CompileCancellationException();
                 }
-                var inputs = castToEList(second).stream().map(Entities::requireData).toList();
+                var inputs = castToEList(evaluate(args.get(1))).stream().map(Entities::requireData).toList();
                 yield new CDCAssertion.Hamming(clock, inputs, loc);
             }
-            case HOLD -> new CDCAssertion.Hold(requireData(first), requireData(second), loc);
+            case HOLD -> new CDCAssertion.Hold(requireData(first),
+                    args.size() == 1 ? null : requireData(evaluate(args.get(1))), loc);
         };
     }
 
