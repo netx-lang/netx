@@ -3,6 +3,7 @@ package pascal.netx.compiler.io;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import pascal.netx.compiler.model.ast.element.ComponentNode;
 import pascal.netx.compiler.model.circuit.Entity;
 import pascal.netx.compiler.model.circuit.scope.Attributes;
 import pascal.netx.compiler.model.circuit.scope.ComponentScope;
@@ -11,20 +12,31 @@ import pascal.netx.compiler.model.circuit.scope.Scope;
 import pascal.netx.compiler.model.circuit.signal.*;
 import pascal.netx.compiler.model.type.BitType;
 import pascal.netx.compiler.model.type.Hole;
+import pascal.netx.compiler.utils.CompileCancellationException;
 import pascal.netx.util.exception.ShallNotReachHereError;
 import pascal.netx.util.lang.BuiltinComponent;
 import pascal.netx.util.lang.Identifier;
 import pascal.netx.util.lang.SourceLoc;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import static pascal.netx.util.lang.BuiltinComponent.ATTRIBUTED;
 
 public final class NxonDumper {
+    private static final Pattern MODULE = Pattern.compile("\\bmodule\\s+([a-zA-Z_][a-zA-Z_0-9]*)\\b");
+    private static final Pattern PORT = Pattern.compile("[a-zA-Z_][a-zA-Z_0-9]*");
+
     private final PackageScope design;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private final Map<Wire, Integer> indexer = new HashMap<>();
+    private final Map<Path, String> modules = new HashMap<>();
+    private final ObjectNode verilogSources = createObjectNode();
 
     public NxonDumper(PackageScope scope) {
         this.design = scope;
@@ -63,7 +75,33 @@ public final class NxonDumper {
         signature.inputs().stream().map(this::dumpTopPort).forEach(input::add);
         signature.outputs().stream().map(this::dumpTopPort).forEach(output::add);
         result.putIfAbsent("design", design_node);
+        if (!verilogSources.isEmpty()) {
+            result.set("verilog_sources", verilogSources);
+        }
         return result;
+    }
+
+    private String loadVerilog(Path path, SourceLoc loc) {
+        try {
+            var source = Files.readString(path);
+            var declaration = MODULE.matcher(source.replaceAll("(?s)/\\*.*?\\*/|//[^\\n]*", " "));
+            if (!declaration.find()) {
+                throw new IOException("Expected a Verilog module");
+            }
+            var name = declaration.group(1);
+            if (declaration.find()) {
+                throw new IOException("Expected a single Verilog module");
+            }
+            if (name.equals(design.getTop().getIdentifier().name())
+                    || verilogSources.has(name) && !source.equals(verilogSources.get(name).textValue())) {
+                throw new IOException("Conflicting Verilog module " + name);
+            }
+            verilogSources.put(name, source);
+            return name;
+        } catch (IOException e) {
+            Logger.error(loc, "Cannot load @verilog file {} ({})", path, e.getMessage());
+            throw new CompileCancellationException();
+        }
     }
 
     private String dumpTopPort(Signal signal) {
@@ -167,6 +205,7 @@ public final class NxonDumper {
             if (component.hasAttributes()) {
                 dumpInstAttr(result, component.getAttributes());
             }
+            dumpVerilog(result);
 
             List<ObjectNode> needDump = new LinkedList<>();
             var referenced = getReferencedWiresIn(component);
@@ -191,6 +230,42 @@ public final class NxonDumper {
                 needDump.forEach(members::add);
             }
             return result;
+        }
+
+        private void dumpVerilog(ObjectNode node) {
+            var signature = component.getSignature();
+            if (signature == null || !(signature.caller().getDefinition() instanceof ComponentNode def)
+                    || def.getVerilog() == null) {
+                return;
+            }
+            var file = def.getVerilog();
+            var module = modules.computeIfAbsent(file, path -> loadVerilog(path, def.getSourceLoc()));
+            var attributes = component.getAttributes();
+            if (!component.hasAttributes() && !def.getAttributes().isEmpty()) {
+                attributes = Attributes.from(def, signature.caller().getArgList());
+                dumpInstAttr(node, attributes);
+            }
+            if (attributes != null) {
+                for (var entry : attributes.entrySet()) {
+                    if (!(entry.getValue() instanceof VectorValue || entry.getValue() instanceof BooleanValue)) {
+                        Logger.error(def.getSourceLoc(), "@verilog parameter {} must be a constant bit vector or boolean", entry.getKey());
+                        throw new CompileCancellationException();
+                    }
+                }
+            }
+            var names = Stream.concat(signature.inputs().stream(), signature.outputs().stream())
+                    .map(NxonDumper.this::dumpTopPort).toList();
+            if (names.stream().anyMatch(name -> !PORT.matcher(name).matches())
+                    || new HashSet<>(names).size() != names.size()) {
+                Logger.error(def.getSourceLoc(), "@verilog requires distinct, individually named ports");
+                throw new CompileCancellationException();
+            }
+            var connected = new HashSet<>(component.getInputs());
+            if (component.getOutputs().stream().anyMatch(out -> out instanceof Value || !connected.add(out))) {
+                return;
+            }
+            node.put("verilog", module);
+            names.forEach(node.putArray("port_names")::add);
         }
 
         private ObjectNode dumpAlias(ComponentScope.Alias alias) {

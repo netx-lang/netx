@@ -24,6 +24,9 @@ import pascal.netx.util.lang.Identifier;
 import pascal.netx.util.lang.SourceLoc;
 import pascal.netx.util.type.Pair;
 
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -102,8 +105,18 @@ public final class TreeParser {
         var type = parseComponentType(ctx.component_sig(), locationOf(ctx.getStart()));
         var result = ComponentNode.of(identifier, type, attributes,
                 parseElements(ctx.component_body().element()),
-                parseObligation(ctx.obligation()));
+                parseObligation(ctx.obligation()), ctx.file == null ? null : parseVerilog(ctx.file));
         return result.setSourceLoc(locationOf(ctx.getStart()));
+    }
+
+    private Path parseVerilog(Token token) {
+        var literal = token.getText();
+        var file = Path.of(literal.substring(1, literal.length() - 1)).normalize();
+        if (file.isAbsolute() || file.startsWith("..") || !file.toString().endsWith(".v")) {
+            Logger.error(locationOf(token), "@verilog expects a relative .v file within the source directory");
+            throw new ParseCancellationException();
+        }
+        return Path.of(token.getInputStream().getSourceName()).resolveSibling(file);
     }
 
     InterfaceNode parseInterface(InterfaceContext ctx) {
@@ -198,6 +211,7 @@ public final class TreeParser {
         }
     }
 
+    @Nonnull
     ComponentElement parseElement(ElementContext ctx) {
         var result = switch (ctx) {
             case BindingStatementContext sub -> parseBinding(sub.binding());
@@ -268,8 +282,14 @@ public final class TreeParser {
         return result;
     }
 
+    @Nonnull
     ExprNode parseExpr(ExpressionContext ctx) {
-        var result = switch (ctx) {
+        return parseExpressionBody(ctx).setSourceLoc(locationOf(ctx.getStart()));
+    }
+
+    @Nonnull
+    private ExprNode parseExpressionBody(ExpressionContext ctx) {
+        return switch (ctx) {
             case ListExprContext sub -> parseListExpr(sub);
             case UnaryExprContext sub -> parseUnaryExpr(sub);
             case FieldExprContext sub -> parseFieldExpr(sub);
@@ -285,10 +305,10 @@ public final class TreeParser {
             case ParenExprContext sub -> parseExpr(sub.expression());
             default -> throw new ShallNotReachHereError();
         };
-        return result.setSourceLoc(locationOf(ctx.getStart()));
     }
 
-    ExprNode parseObligation(ObligationContext ctx) {
+    @Nullable
+    ExprNode parseObligation(@Nullable ObligationContext ctx) {
         if (ctx == null) {
             return null;
         }
@@ -349,6 +369,7 @@ public final class TreeParser {
         return result.setSourceLoc(locationOf(ctx.getStart()));
     }
 
+    @Nonnull
     GeneratorQualifier parseGeneratorQualifier(IteratorContext ctx) {
         return GeneratorQualifier.of(
                 parseIdentifier(ctx.ID()),
@@ -356,6 +377,7 @@ public final class TreeParser {
         ).setSourceLoc(locationOf(ctx.getStart()));
     }
 
+    @Nonnull
     BindingNode parseBinding(BindingContext ctx) {
         return BindingNode.of(parseSymbolExpr(ctx.symbol()), parseExpr(ctx.expression()))
                 .setSourceLoc(locationOf(ctx.getStart()));

@@ -3,10 +3,12 @@ package pascal.netx;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import pascal.netx.backend.optimization.GraphTransformer;
 import pascal.netx.backend.verilog.VerilogTransformer;
 import pascal.netx.compiler.io.Configuration;
 import pascal.netx.compiler.io.NXBuilder;
+import pascal.netx.compiler.utils.CompileCancellationException;
 import pascal.netx.util.print.NotepadWriter;
 
 import java.io.IOException;
@@ -15,12 +17,58 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class VerilogTest {
     private static final boolean GENERATE_EXPECTED = false;
     private static final Path TEST_DIR = Path.of("src/test/resources/testcases/");
     private static final Path EXPECTED_DIR = Path.of("src/test/resources/testcases/verilog/");
+
+    @Test
+    void testVerilogFile(@TempDir Path dir) throws IOException {
+        var file = Files.createDirectories(dir.resolve("rtl")).resolve("reg.v");
+        var source = """
+                // module description with "quotes"
+                module custom_reg #(parameter rising=1) (output reg q, input d, input clk);
+                  if (rising) always @(posedge clk) q <= d;
+                  else always @(negedge clk) q <= d;
+                endmodule
+                """;
+        Files.writeString(file, source);
+        var netx = Files.writeString(dir.resolve("top.nx"), """
+                @verilog("rtl/reg.v")
+                component Cell(rising) : [clk, d] -> q {
+                    wire clk of clock();
+                    wire d, q of bit(1);
+                    q <> REGISTER(rising) <> [clk, d];
+                }
+                component top : [clk, data] -> result {
+                    wire clk of clock();
+                    wire data, result of bit(2);
+                    result[0] <> Cell(true) <> [clk, data[1]];
+                    result[1] <> Cell(false) <> [clk, data[0]];
+                }
+                """);
+        var builder = NXBuilder.from(Configuration.asDefault());
+        var design = builder.load(netx).compileAndDump();
+        var json = NotepadWriter.strOut();
+        builder.printer(json).print(design);
+        Files.move(file, dir.resolve("moved.v"));
+        var copy = new ObjectMapper().readTree(json.toString());
+        assertEquals(design, copy);
+        assertEquals(2, copy.findValuesAsText("id").stream().filter("REGISTER"::equals).count());
+        var out = NotepadWriter.strOut();
+        new VerilogTransformer(out, copy).parse();
+        var rtl = out.toString();
+        assertEquals(1, rtl.lines().filter(line -> line.startsWith("module custom_reg ")).count());
+        assertTrue(rtl.contains("custom_reg #(.rising(1'b0))"));
+        assertTrue(rtl.contains("custom_reg #(.rising(1'b1))"));
+        assertTrue(rtl.contains(".d(_1[1])"));
+        assertTrue(rtl.contains(".q(_2[0])"));
+        assertFalse(rtl.contains("__reg_"));
+        assertThrows(CompileCancellationException.class, () -> builder.load(netx).compileAndDump());
+    }
 
     @Test
     void testAdder() throws IOException {

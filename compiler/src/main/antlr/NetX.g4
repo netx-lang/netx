@@ -28,7 +28,7 @@ alias
     ;
 
 component
-    : 'component' ID attributes? (':' component_sig)? component_body obligation?
+    : ('@verilog' '(' file=STRING ')')? 'component' ID attributes? (':' component_sig)? component_body obligation?
     ;
 
 interface

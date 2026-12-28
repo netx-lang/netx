@@ -53,12 +53,18 @@ public final class VerilogTransformer extends AbstractNxonTransformer {
     private final Map<WireReference, Integer> wireWidths = new HashMap<>();
     private final Map<WireReference, String> wireLocs = new HashMap<>();
     private final Map<WireReference, String> registerTemps = new HashMap<>();
+    private final Set<String> modules = new LinkedHashSet<>();
+    private int instanceCount;
     private final String syncModule;
     private int syncCount;
 
     public VerilogTransformer(NotepadWriter notepad, JsonNode json) {
         super(notepad, json);
-        syncModule = "netx_sync".equals(json.path("design").path("id").asText()) ? "netx_sync_impl" : "netx_sync";
+        var name = "netx_sync";
+        while (name.equals(json.path("design").path("id").asText()) || json.path("verilog_sources").has(name)) {
+            name += "_impl";
+        }
+        syncModule = name;
     }
 
     private static String parseWidth(int width) {
@@ -91,6 +97,10 @@ public final class VerilogTransformer extends AbstractNxonTransformer {
         parseComponent(node, ParseMode.CONNECTION);
         notepad.println("endmodule");
         emitSyncModule();
+        for (var name : modules) {
+            notepad.newLine();
+            notepad.println(json.required("verilog_sources").required(name).textValue());
+        }
         notepad.flush();
     }
 
@@ -159,9 +169,74 @@ public final class VerilogTransformer extends AbstractNxonTransformer {
     private void parseComponent(JsonNode node, ParseMode mode) {
         printComponentHeader(node, mode);
         notepad.incIndent();
-        parseMembers(node, mode);
+        if (!node.has("verilog")) {
+            parseMembers(node, mode);
+        } else if (mode == ParseMode.DATA) {
+            declarePorts(node, portIds(node));
+        } else {
+            emitInstance(node);
+        }
         notepad.decIndent();
         printComponentTail(node);
+    }
+
+    private static Set<Integer> portIds(JsonNode node) {
+        var ports = new HashSet<Integer>();
+        for (var field : List.of("input", "output")) {
+            for (var arg : node.get(field)) {
+                if (Reference.from(arg.textValue()) instanceof WireReference wire) {
+                    ports.add(wire.id());
+                }
+            }
+        }
+        return ports;
+    }
+
+    private void declarePorts(JsonNode node, Set<Integer> ports) {
+        for (var sub : node.path("members")) {
+            switch (NxonType.typeOf(sub)) {
+                case COMPONENT, BUILTIN -> declarePorts(sub, ports);
+                case WIRE, CLOCK -> {
+                    var ref = (WireReference) Reference.from(sub.get("id").textValue());
+                    if (ports.contains(ref.id())) {
+                        if (sub.has("width")) {
+                            parseWire(sub);
+                        } else {
+                            parseClock(sub);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private void emitInstance(JsonNode node) {
+        var module = node.get("verilog").textValue();
+        modules.add(module);
+        notepad.print(module);
+        if (node.has("attribute")) {
+            var params = new StringJoiner(", ", " #(", ")");
+            for (var entry : node.get("attribute").properties()) {
+                var value = switch (entry.getValue().textValue()) {
+                    case "true" -> "1'b1";
+                    case "false" -> "1'b0";
+                    default -> entry.getValue().textValue();
+                };
+                params.add(".%s(%s)".formatted(escape(entry.getKey()), value));
+            }
+            notepad.print(params.toString());
+        }
+        var args = new ArrayList<>(getArgList(node, "input"));
+        args.addAll(getArgList(node, "output"));
+        var ports = node.get("port_names");
+        notepad.println(" __inst_%d (".formatted(instanceCount++));
+        notepad.incIndent();
+        for (int i = 0; i < args.size(); i++) {
+            var name = escape(ports.get(i).textValue());
+            notepad.println(".%s(%s)%s".formatted(name, args.get(i), i + 1 == args.size() ? "" : ","));
+        }
+        notepad.decIndent();
+        notepad.println(");");
     }
 
     private void printComponentHeader(JsonNode node, ParseMode mode) {
@@ -189,16 +264,11 @@ public final class VerilogTransformer extends AbstractNxonTransformer {
 
     private void printAttributes(JsonNode node) {
         if (node.has("attribute")) {
-            notepad.print("attribute: { ");
-            var iter = node.get("attribute").fields();
-            while (iter.hasNext()) {
-                var entry = iter.next();
-                notepad.print("%s: %s".formatted(entry.getKey(), entry.getValue()));
-                if (iter.hasNext()) {
-                    notepad.print(", ");
-                }
+            var attributes = new StringJoiner(", ", "attribute: { ", " }");
+            for (var entry : node.get("attribute").properties()) {
+                attributes.add("%s: %s".formatted(entry.getKey(), entry.getValue()));
             }
-            notepad.println(" }");
+            notepad.println(attributes.toString());
         }
     }
 
@@ -249,7 +319,7 @@ public final class VerilogTransformer extends AbstractNxonTransformer {
     }
 
     private void collectRegisterTemps(JsonNode node) {
-        if (!node.has("members")) {
+        if (node.has("verilog") || !node.has("members")) {
             return;
         }
         for (var sub : node.get("members")) {

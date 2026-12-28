@@ -124,9 +124,7 @@ public final class ProjectConfigReader {
             return;
         }
 
-        var iter = toml.get("dependencies").fields();
-        while (iter.hasNext()) {
-            var entry = iter.next();
+        for (var entry : toml.get("dependencies").properties()) {
             Logger.info("Start resolving dependency: {}", entry.getKey());
             var spec = entry.getValue();
 

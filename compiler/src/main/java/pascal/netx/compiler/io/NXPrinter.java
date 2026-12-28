@@ -47,46 +47,31 @@ public final class NXPrinter {
 
     private void printData(JsonNode node) {
         writer.print("{");
-        var fieldIter = node.fields();
-        if (fieldIter.hasNext()) {
-            fieldIter.next();
-            printKey("type");
-            printStr(node.get("type").textValue());
-            fieldIter.forEachRemaining(sub -> {
-                writer.print(", ");
-                printKey(sub.getKey());
-                switch (sub.getValue()) {
-                    case TextNode text -> printStr(text.textValue());
-                    case NumericNode num -> printInteger(num.intValue());
-                    default -> throw new ShallNotReachHereError();
-                }
-            });
-        }
+        printAllFields(node, Integer.MAX_VALUE);
         writer.print("}");
     }
 
     private void printAllFields(JsonNode node, int inline) {
-        int count = 1;
-        var fieldIter = node.fields();
-        if (fieldIter.hasNext()) {
-            printField(fieldIter.next());
-            while (fieldIter.hasNext()) {
-                var sub = fieldIter.next();
+        int count = 0;
+        for (var field : node.properties()) {
+            if (count > 0) {
                 if (count < inline) {
                     writer.print(", ");
-                    count++;
                 } else {
                     writer.println(",");
                 }
-                printField(sub);
             }
+            printField(field);
+            count++;
         }
     }
 
     private void printField(Map.Entry<String, JsonNode> sub) {
         var key = sub.getKey();
         printKey(key);
-        if (key.equals("attribute")) {
+        if (key.equals("verilog_sources")) {
+            writer.print(sub.getValue().toString());
+        } else if (key.equals("attribute")) {
             writer.print("{");
             printAllFields(sub.getValue(), Integer.MAX_VALUE);
             writer.print("}");

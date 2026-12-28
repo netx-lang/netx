@@ -2,6 +2,8 @@ package pascal.netx.compiler.model.ast;
 
 import pascal.netx.util.lang.SourceLoc;
 
+import javax.annotation.Nonnull;
+
 public abstract class ASTNode implements Locatable {
 
     protected SourceLoc sourceLoc;
@@ -10,6 +12,7 @@ public abstract class ASTNode implements Locatable {
         return sourceLoc;
     }
 
+    @Nonnull
     @SuppressWarnings("unchecked")
     public <T extends ASTNode> T setSourceLoc(SourceLoc sourceLoc) {
         this.sourceLoc = sourceLoc;
