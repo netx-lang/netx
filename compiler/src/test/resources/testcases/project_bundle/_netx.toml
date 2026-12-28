@@ -1,0 +1,4 @@
+[project]
+name = "bundle_app"
+version = "0.1.0"
+include = ["top.nx", "ports.nx"]

@@ -86,7 +86,9 @@ public final class ComponentScope extends Scope {
             if (pack.defs().hasComponent(id)) {
                 entity = ComponentRef.of(pack.defs().getComponent(id), id);
             } else if (pack.defs().hasImport(id)) {
-                entity = pack.defs().getImport(id);
+                var ref = pack.defs().getImport(id);
+                var imported = pack.getProject().getManager().resolveImportedInterface(ref);
+                entity = imported == null ? ref : ComponentRef.of(imported, id);
             } else if (pack.defs().hasEnum(id)) {
                 entity = pack.defs().getEnum(id);
             } else {

@@ -1,0 +1,6 @@
+library ports;
+
+interface Channel(width) : [valid, data] {
+    wire valid of bit(1);
+    wire data  of bit(width);
+}

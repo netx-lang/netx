@@ -1,0 +1,9 @@
+application main;
+import ports.*;
+
+component top : [word, en] -> bus {
+    wire word of bit(8);
+    wire en   of bit(1);
+    bundle bus of Channel(8);
+    bus <> Channel(8) <> { data : word, valid : en };
+}
