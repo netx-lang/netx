@@ -51,9 +51,9 @@ final class DuplicateElimination extends CircuitAnalysis {
                 }
             }
         }
-        for (var child : toRemove) {
-            scope.mergeBindingsFrom(child);
-            scope.getChildren().remove(child);
+        if (!removed.isEmpty()) {
+            toRemove.forEach(scope::mergeBindingsFrom);
+            scope.getChildren().removeAll(removed);
         }
     }
 
