@@ -26,7 +26,9 @@ final class ProofObligations implements CDCContract.Bounds {
     private final CDCDiagnostics diagnostics;
     private final Map<Wire, JointId> theta;
     private final Map<ReadSite, List<Signal>> required = new LinkedHashMap<>();
-    private final Map<DomainId, List<List<Source>>> guarantees = new HashMap<>();
+    private final Map<Origin, List<List<Source>>> guarantees = new HashMap<>();
+
+    private record Origin(DomainId reader, Source whole) {}
 
     ProofObligations(CDCSketch circuit, ClockDomains domains, Map<Wire, JointId> theta) {
         this.holds = new HoldGuarantees(circuit);
@@ -78,7 +80,9 @@ final class ProofObligations implements CDCContract.Bounds {
 
     private void guarantee(DomainId reader, List<Signal> inputs) {
         var sources = coordinates(reader, inputs, false);
-        guarantees.computeIfAbsent(reader, _ -> new ArrayList<>()).add(sources);
+        for (var origin : origins(reader, sources)) {
+            guarantees.computeIfAbsent(origin, _ -> new ArrayList<>()).add(sources);
+        }
     }
 
     void accept(CDCAssertion assertion) {
@@ -121,12 +125,20 @@ final class ProofObligations implements CDCContract.Bounds {
         return new TypeCheckingException(message);
     }
 
+    private static List<Origin> origins(DomainId reader, List<Source> sources) {
+        if (sources.size() == 1) {
+            return List.of(new Origin(reader, sources.getFirst().whole()));
+        }
+        return sources.stream().map(source -> new Origin(reader, source.whole())).distinct().toList();
+    }
+
     private static boolean covers(List<Source> bound, List<Source> required) {
         return required.stream().allMatch(part -> bound.stream().anyMatch(source -> source.covers(part)));
     }
 
     List<Obligation> check() {
-        var pending = new LinkedHashMap<DomainId, List<Sync>>();
+        var pending = new LinkedHashMap<DomainId, Set<Sync>>();
+        var index = new HashMap<Origin, List<Sync>>();
         required.forEach((site, inputs) -> {
             if (inputs.size() == 1 && widthOf(inputs.getFirst()) == 1) {
                 return;
@@ -135,17 +147,31 @@ final class ProofObligations implements CDCContract.Bounds {
             if (sources.isEmpty() || sources.size() == 1 && sources.getFirst().slice().width() == 1) {
                 return;
             }
-            for (var known : guarantees.getOrDefault(site.reader(), List.of())) {
+            var keys = origins(site.reader(), sources);
+            for (var known : guarantees.getOrDefault(keys.getFirst(), List.of())) {
                 if (covers(known, sources)) {
                     return;
                 }
             }
-            var bounds = pending.computeIfAbsent(site.reader(), _ -> new ArrayList<>());
-            if (bounds.stream().anyMatch(bound -> covers(bound.sources(), sources))) {
-                return;
+            for (var prior : index.getOrDefault(keys.getFirst(), List.of())) {
+                if (covers(prior.sources(), sources)) {
+                    return;
+                }
             }
-            bounds.removeIf(bound -> covers(sources, bound.sources()));
-            bounds.add(new Sync(site.reader(), sources, inputs.getFirst().getSourceLoc(), diagnostics));
+            var bounds = pending.computeIfAbsent(site.reader(), _ -> new LinkedHashSet<>());
+            var bound = new Sync(site.reader(), sources, inputs.getFirst().getSourceLoc(), diagnostics);
+            for (var key : keys) {
+                var bucket = index.computeIfAbsent(key, _ -> new ArrayList<>());
+                bucket.removeIf(prior -> {
+                    if (!covers(sources, prior.sources())) {
+                        return false;
+                    }
+                    bounds.remove(prior);
+                    return true;
+                });
+                bucket.add(bound);
+            }
+            bounds.add(bound);
         });
         return Stream.<Obligation>concat(pending.values().stream().flatMap(Collection::stream),
                 conditional.stream().filter(bound -> !holds.covers(bound))).toList();
