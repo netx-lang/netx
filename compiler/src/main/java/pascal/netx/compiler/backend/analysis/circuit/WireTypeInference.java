@@ -23,7 +23,7 @@ import java.util.stream.Stream;
 public final class WireTypeInference extends CircuitAnalysis {
     private final UnionFind<Signal> equalSignals = new UnionFind<>();
     private final List<WireConstraint> constraints = new LinkedList<>();
-    private final Queue<Signal> workList = new LinkedList<>();
+    private final List<Signal> seeds = new ArrayList<>();
 
     public WireTypeInference(PackageScope design) {
         super(design);
@@ -142,16 +142,20 @@ public final class WireTypeInference extends CircuitAnalysis {
     private void doTypeInference() {
         Map<Signal, List<Signal>> components = new HashMap<>();
         for (var signal : equalSignals.elements()) {
-            components.computeIfAbsent(equalSignals.find(signal), ignored -> new LinkedList<>()).add(signal);
+            components.computeIfAbsent(equalSignals.find(signal), ignored -> new ArrayList<>()).add(signal);
         }
 
-        while (!workList.isEmpty()) {
-            var data = workList.poll();
-            if (equalSignals.contains(data)) {
-                for (var signal : components.getOrDefault(equalSignals.find(data), List.of())) {
-                    if (signal != data) {
-                        setTypeFor(signal, data.getType(), new EqualTypeConstraint(signal, data));
-                    }
+        for (var seed : seeds) {
+            if (!equalSignals.contains(seed)) {
+                continue;
+            }
+            var component = components.remove(equalSignals.find(seed));
+            if (component == null) {
+                continue;
+            }
+            for (var signal : component) {
+                if (signal != seed) {
+                    setTypeFor(signal, seed.getType(), new EqualTypeConstraint(signal, seed));
                 }
             }
         }
@@ -159,6 +163,7 @@ public final class WireTypeInference extends CircuitAnalysis {
 
     private void setTypeFor(Signal signal, Type type) {
         setTypeFor(signal, type, null);
+        seeds.add(signal);
     }
 
     private void setTypeFor(Signal signal, Type type, WireConstraint sourceConstraint) {
@@ -184,7 +189,6 @@ public final class WireTypeInference extends CircuitAnalysis {
             return;
         }
         signal.setType(type);
-        workList.add(signal);
     }
 
     private void checkAllTyped() {
