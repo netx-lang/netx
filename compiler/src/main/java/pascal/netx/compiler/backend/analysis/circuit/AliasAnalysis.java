@@ -3,6 +3,7 @@ package pascal.netx.compiler.backend.analysis.circuit;
 import pascal.netx.compiler.model.circuit.Entity;
 import pascal.netx.compiler.model.circuit.scope.ComponentScope;
 import pascal.netx.compiler.model.circuit.scope.PackageScope;
+import pascal.netx.compiler.model.circuit.scope.Scope;
 import pascal.netx.compiler.model.circuit.signal.*;
 import pascal.netx.compiler.model.type.BitType;
 import pascal.netx.util.collection.UnionFind;
@@ -62,7 +63,7 @@ public final class AliasAnalysis extends CircuitAnalysis {
     void rewrite() {
         derived.forEach((scope, additions) -> scope.getAliases().addAll(additions));
         derived.clear();
-        List<ComponentScope> toRemove = new ArrayList<>();
+        Map<Scope, Set<ComponentScope>> toRemove = new HashMap<>();
         pack.forEachSubComponent(scope -> {
             scope.releaseEntityIf(Predicate.not(this::needDump));
             scope.getInputs().replaceAll(this::repOf);
@@ -76,11 +77,11 @@ public final class AliasAnalysis extends CircuitAnalysis {
                 var input = scope.getInputs().getFirst();
                 var output = scope.getOutputs().getFirst();
                 if (output instanceof Access(var base, var _) && base.equals(input)) {
-                    toRemove.add(scope);
+                    toRemove.computeIfAbsent(scope.getParent(), _ -> new HashSet<>()).add(scope);
                 }
             }
         });
-        toRemove.forEach(scope -> scope.getParent().getChildren().remove(scope));
+        toRemove.forEach((parent, children) -> parent.getChildren().removeAll(children));
     }
 
     private static boolean isSelfAlias(Signal signal) {

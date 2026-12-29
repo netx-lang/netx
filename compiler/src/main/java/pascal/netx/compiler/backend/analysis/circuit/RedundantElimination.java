@@ -22,14 +22,13 @@ public final class RedundantElimination extends CircuitAnalysis {
         stack.push(pack.getTop());
         while (!stack.isEmpty()) {
             ComponentScope scope = stack.pop();
-            var toRemove = scope.getChildren().stream()
-                    .map(ComponentScope.class::cast)
-                    .filter(this::isRedundant).toList();
-            for (var child : toRemove) {
+            scope.getChildren().removeIf(child -> {
+                if (!isRedundant((ComponentScope) child)) {
+                    return false;
+                }
                 scope.mergeBindingsFrom(child);
-                scope.getChildren().remove(child);
-            }
-            scope.getChildren().removeIf(child -> isRedundant((ComponentScope) child));
+                return true;
+            });
             scope.getChildren().forEach(child -> stack.push((ComponentScope) child));
         }
     }

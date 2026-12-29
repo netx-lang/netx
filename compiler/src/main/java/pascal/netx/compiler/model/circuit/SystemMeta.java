@@ -9,6 +9,10 @@ import pascal.netx.util.lang.Identifier;
 
 import javax.annotation.Nullable;
 import java.math.BigInteger;
+import java.util.Arrays;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 public enum SystemMeta implements Entity {
     LOG2(SystemMeta::log2),
@@ -16,6 +20,9 @@ public enum SystemMeta implements Entity {
     EMPTY(SystemMeta::empty),
     LENGTH(SystemMeta::length),
     CONTAINS(SystemMeta::contains);
+
+    private static final Map<String, SystemMeta> BY_NAME = Arrays.stream(values())
+            .collect(Collectors.toUnmodifiableMap(SystemMeta::name, Function.identity()));
 
     private final SystemMetaFunction function;
 
@@ -25,11 +32,7 @@ public enum SystemMeta implements Entity {
 
     @Nullable
     public static SystemMeta resolve(Identifier id) {
-        try {
-            return SystemMeta.valueOf(id.name().toUpperCase());
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
+        return BY_NAME.get(id.name().toUpperCase());
     }
 
     private static Entity log2(AttrBindList args) {
