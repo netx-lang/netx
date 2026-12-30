@@ -21,11 +21,7 @@ import pascal.netx.compiler.model.circuit.scope.RepoScope;
 import pascal.netx.compiler.model.circuit.scope.binding.Binding;
 import pascal.netx.compiler.model.circuit.scope.binding.IdEntityMap;
 import pascal.netx.compiler.model.circuit.scope.binding.OrderedAttrBindList;
-import pascal.netx.compiler.model.circuit.signal.Array;
-import pascal.netx.compiler.model.circuit.signal.Signal;
-import pascal.netx.compiler.model.circuit.signal.Composition;
-import pascal.netx.compiler.model.circuit.signal.Data;
-import pascal.netx.compiler.model.circuit.signal.Wire;
+import pascal.netx.compiler.model.circuit.signal.*;
 import pascal.netx.compiler.utils.CompileCancellationException;
 import pascal.netx.util.lang.Identifier;
 
@@ -61,6 +57,10 @@ public record Elaborator(PackageScope scope, PackageNode node, Configuration con
     }
 
     public static Binding evaluateBinding(BindingNode binding, ComponentScope scope) {
+        return IdEntityMap.of(binding.getHead().getSymbol(), evaluateMacro(binding, scope));
+    }
+
+    private static Macro evaluateMacro(BindingNode binding, ComponentScope scope) {
         Identifier id = binding.getHead().getSymbol();
         List<Identifier> parameters = switch (binding.getHead()) {
             case CallExpr param -> param.getArguments().stream()
@@ -80,8 +80,7 @@ public record Elaborator(PackageScope scope, PackageNode node, Configuration con
             }
             captures.put(free, entity);
         }
-        var macro = new Macro(binding.getExpr(), parameters, captures, self);
-        return IdEntityMap.of(id, macro);
+        return new Macro(binding.getExpr(), parameters, captures, self);
     }
 
     private void initializePackageDefs() {
@@ -245,7 +244,7 @@ public record Elaborator(PackageScope scope, PackageNode node, Configuration con
         }
 
         private void buildBinding(BindingNode binding) {
-            scope.overrideBindings(evaluateBinding(binding, scope));
+            scope.bindLocal(binding.getHead().getSymbol(), evaluateMacro(binding, scope));
         }
 
         private void buildData(DataInstantiationNode node) {

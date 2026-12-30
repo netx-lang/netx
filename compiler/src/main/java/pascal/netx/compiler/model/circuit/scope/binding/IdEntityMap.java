@@ -41,6 +41,14 @@ public final class IdEntityMap implements Binding, AttrBindList {
         map.put(identifier, entity);
     }
 
+    public boolean prependIfAbsent(Identifier id, Entity entity) {
+        if (map.containsKey(id)) {
+            return false;
+        }
+        map.putFirst(id, entity);
+        return true;
+    }
+
     @Override
     public void releaseIf(Predicate<? super Entity> predicate) {
         map.values().removeIf(predicate);

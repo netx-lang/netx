@@ -86,6 +86,14 @@ public abstract sealed class Scope permits ComponentScope, PackageScope, RepoSco
         bind(entry.getKey(), entry.getValue());
     }
 
+    public void bindLocal(Identifier id, Entity entity) {
+        if (bindings.size() > 1 && bindings.getFirst() instanceof IdEntityMap locals
+                && locals.prependIfAbsent(id, entity)) {
+            return;
+        }
+        overrideBindings(IdEntityMap.of(id, entity));
+    }
+
     public void overrideBindings(Binding binding) {
         bindings.addFirst(binding);
     }
