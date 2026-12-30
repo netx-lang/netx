@@ -13,6 +13,10 @@ public final class IndexerManager {
         return data.incrementAndGet();
     }
 
+    public int dataCount() {
+        return data.get();
+    }
+
     public JointId nextJointId() {
         return new JointId(groups.incrementAndGet());
     }

@@ -2,17 +2,21 @@ package pascal.netx.compiler.backend.analysis.circuit;
 
 import pascal.netx.compiler.backend.analysis.circuit.constraint.*;
 import pascal.netx.compiler.io.Logger;
+import pascal.netx.compiler.model.circuit.Utils;
 import pascal.netx.compiler.model.circuit.scope.ComponentScope;
 import pascal.netx.compiler.model.circuit.scope.PackageScope;
 import pascal.netx.compiler.model.circuit.signal.Signal;
+import pascal.netx.compiler.model.circuit.signal.Wire;
 import pascal.netx.compiler.model.type.BitType;
 import pascal.netx.compiler.model.type.Hole;
 import pascal.netx.compiler.model.type.Type;
 import pascal.netx.compiler.utils.TypeCheckingException;
-import pascal.netx.util.collection.UnionFind;
 import pascal.netx.util.exception.ShallNotReachHereError;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedList;
+import java.util.List;
 import java.util.stream.Stream;
 
 /**
@@ -21,12 +25,13 @@ import java.util.stream.Stream;
  * If a variable cannot be inferred, it will throw a TypeCheckingException.
  */
 public final class WireTypeInference extends CircuitAnalysis {
-    private final UnionFind<Signal> equalSignals = new UnionFind<>();
+    private final WireUnionFind equalSignals;
     private final List<WireConstraint> constraints = new LinkedList<>();
     private final List<Signal> seeds = new ArrayList<>();
 
     public WireTypeInference(PackageScope design) {
         super(design);
+        equalSignals = new WireUnionFind(Utils.compilerOf(design).getIndexer());
     }
 
     @Override
@@ -118,7 +123,7 @@ public final class WireTypeInference extends CircuitAnalysis {
             setTypeFor(lhs, binary.expectedLhs());
         } else {
             constraints.add(binary);
-            equalSignals.union(lhs, rhs);
+            equalSignals.union((Wire) lhs, (Wire) rhs);
         }
     }
 
@@ -140,25 +145,18 @@ public final class WireTypeInference extends CircuitAnalysis {
     }
 
     private void doTypeInference() {
-        Map<Signal, List<Signal>> components = new HashMap<>();
-        for (var signal : equalSignals.elements()) {
-            components.computeIfAbsent(equalSignals.find(signal), ignored -> new ArrayList<>()).add(signal);
-        }
-
+        var sources = new HashMap<Wire, Signal>();
         for (var seed : seeds) {
-            if (!equalSignals.contains(seed)) {
-                continue;
-            }
-            var component = components.remove(equalSignals.find(seed));
-            if (component == null) {
-                continue;
-            }
-            for (var signal : component) {
-                if (signal != seed) {
-                    setTypeFor(signal, seed.getType(), new EqualTypeConstraint(signal, seed));
-                }
+            if (seed instanceof Wire wire && equalSignals.contains(wire)) {
+                sources.putIfAbsent(equalSignals.find(wire), seed);
             }
         }
+        equalSignals.forEach(wire -> {
+            var seed = sources.get(equalSignals.find(wire));
+            if (seed != null && wire != seed) {
+                setTypeFor(wire, seed.getType(), new EqualTypeConstraint(wire, seed));
+            }
+        });
     }
 
     private void setTypeFor(Signal signal, Type type) {

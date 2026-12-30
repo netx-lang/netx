@@ -1,9 +1,9 @@
 package pascal.netx.compiler.backend.analysis.circuit.cdc;
 
 import pascal.netx.compiler.IndexerManager;
+import pascal.netx.compiler.backend.analysis.circuit.WireUnionFind;
 import pascal.netx.compiler.model.circuit.cdc.JointId;
 import pascal.netx.compiler.model.circuit.signal.Wire;
-import pascal.netx.util.collection.UnionFind;
 
 import java.util.Collections;
 import java.util.HashMap;
@@ -11,13 +11,17 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 final class JointGroups {
-    private final UnionFind<Wire> groups = new UnionFind<>();
+    private final WireUnionFind groups;
     private final Map<Wire, Wire> nextStage = new HashMap<>();
     private final Map<JointId, Wire> declared = new LinkedHashMap<>();
 
+    private JointGroups(IndexerManager indexer) {
+        groups = new WireUnionFind(indexer);
+    }
+
     static Map<Wire, JointId> infer(CDCSketch circuit, IndexerManager indexer) {
-        var groups = new JointGroups();
-        circuit.wires().forEach(groups::add);
+        var groups = new JointGroups(indexer);
+        circuit.wires().forEach(groups::declare);
         circuit.edges().stream()
                 .filter(CDCSketch.Edge::pass)
                 .forEach(edge -> groups.join(edge.from(), edge.to()));
@@ -25,8 +29,7 @@ final class JointGroups {
         return Collections.unmodifiableMap(groups.assignIds(circuit, indexer));
     }
 
-    private void add(Wire wire) {
-        groups.add(wire);
+    private void declare(Wire wire) {
         var id = wire.getDeclaredJointGroup();
         if (id != null) {
             var other = declared.putIfAbsent(id, wire);
@@ -37,17 +40,19 @@ final class JointGroups {
     }
 
     private void join(Wire a, Wire b) {
-        while (!groups.connected(a, b)) {
+        while (true) {
             var left = groups.find(a);
             var right = groups.find(b);
-            var x = nextStage.remove(left);
-            var y = nextStage.remove(right);
-            groups.union(left, right);
-            if (x == null && y == null) {
+            if (left == right) {
                 return;
             }
-            nextStage.put(groups.find(left), x != null ? x : y);
-            if (x == null || y == null) {
+            groups.union(left, right);
+            var x = nextStage.remove(left);
+            if (x == null) {
+                return;
+            }
+            var y = nextStage.put(right, x);
+            if (y == null) {
                 return;
             }
             a = x;
