@@ -8,7 +8,10 @@ import pascal.netx.compiler.model.circuit.signal.VectorValue;
 import pascal.netx.util.lang.Identifier;
 
 import javax.annotation.Nullable;
-import java.util.*;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Queue;
 
 import static pascal.netx.util.lang.BuiltinComponent.*;
 
@@ -65,18 +68,17 @@ record SourceTracer(CDCSketch circuit, ClockDomains domains) {
             var slice = current.slice();
             var drivers = circuit.drivers(slice.wire());
             var constants = circuit.constants(slice.wire());
-            if (constants.isEmpty() && drivers.stream().noneMatch(Edge::link)) {
-                result.add(current.source());
-                continue;
-            }
+            boolean hasLink = false;
             for (var edge : drivers) {
                 if (!edge.link()) {
                     continue;
                 }
-                var upstream = edge.backward(slice);
-                if (upstream == null) {
+                hasLink = true;
+                var part = edge.output().intersect(slice);
+                if (part == null) {
                     continue;
                 }
+                var upstream = edge.inputFor(part);
                 if (edge.register()) {
                     if (current.path() != null && current.path().contains(upstream)) {
                         result.add(current.source());
@@ -86,12 +88,14 @@ record SourceTracer(CDCSketch circuit, ClockDomains domains) {
                 } else {
                     var next = new Step(upstream, current.path());
                     queue.add(next);
-                    if (edge.replicates(slice)) {
+                    if (edge.input().width() == 1 && part.width() > 1) {
                         queue.add(next);
                     }
                 }
             }
-            if (current.path() != null && !constants.isEmpty()) {
+            if (constants.isEmpty() && !hasLink) {
+                result.add(current.source());
+            } else if (current.path() != null && !constants.isEmpty()) {
                 var source = current.source();
                 for (var literal : constants) {
                     traceConstant(source, literal, result);
@@ -111,7 +115,7 @@ record SourceTracer(CDCSketch circuit, ClockDomains domains) {
             return;
         }
 
-        var signal = circuit.aliasSource(Slice.of(component.getInputs().get(1)));
+        var signal = circuit.aliases.sourceOf(Slice.of(component.getInputs().get(1)));
         boolean high = ((BooleanValue) attributes.get(Identifier.of(REG_RST_EDGE_ATTR))).value();
         var value = ((VectorValue) attributes.get(Identifier.of(REG_RST_VALUE_ATTR))).value().asUnsignedBI();
         for (int lo = input.lo(); lo < input.end(); ) {

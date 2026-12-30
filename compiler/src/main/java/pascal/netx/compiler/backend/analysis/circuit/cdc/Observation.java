@@ -7,7 +7,7 @@ import pascal.netx.compiler.model.circuit.signal.Wire;
 import java.util.*;
 
 import static pascal.netx.compiler.backend.analysis.circuit.cdc.TypeEnvironment.Kind.STABLE_BIT;
-import static pascal.netx.util.lang.BuiltinComponent.*;
+import static pascal.netx.util.lang.BuiltinComponent.AS_CLK;
 
 final class Observation {
     record Literal(Slice signal, boolean high) {}
@@ -115,12 +115,11 @@ final class Observation {
     }
 
     private boolean propagates(Edge e) {
-        return (e.pass() || e.gate() || e.builtin() == NOT)
-                && e.builtin() != AS_CLK && !e.sequential() && local(e);
+        return !e.sequential() && e.builtin() != AS_CLK && local(e);
     }
 
     private List<Literal> extend(Edge edge, boolean high, List<Literal> inherited) {
-        var source = circuit.aliasSource(edge.input());
+        var source = circuit.aliases.sourceOf(edge.input());
         if (source.width() != 1) {
             return inherited;
         }

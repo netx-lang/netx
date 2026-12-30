@@ -13,7 +13,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import pascal.netx.compiler.NXCompiler;
 import pascal.netx.compiler.backend.analysis.circuit.*;
 import pascal.netx.compiler.backend.analysis.circuit.cdc.TypeEnvironment.Kind;
-import pascal.netx.compiler.io.*;
+import pascal.netx.compiler.io.Configuration;
+import pascal.netx.compiler.io.NXBuilder;
+import pascal.netx.compiler.io.NXParser;
+import pascal.netx.compiler.io.PackageManager;
 import pascal.netx.compiler.model.circuit.cdc.DomainId;
 import pascal.netx.compiler.model.circuit.signal.Signal;
 import pascal.netx.compiler.model.circuit.signal.Wire;
@@ -86,7 +89,7 @@ class CDCAnalysisTest {
         aliases.analyze();
         new CombinationalLoopAnalysis(pack, aliases).analyze();
         aliases.rewriteConstantShift();
-        return new CDCAnalysis(pack, clocks);
+        return new CDCAnalysis(pack, clocks, aliases::sourceOf);
     }
 
     private static Result infer(NXCompiler compiler) {

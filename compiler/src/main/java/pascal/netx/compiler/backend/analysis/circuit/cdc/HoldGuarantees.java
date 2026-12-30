@@ -19,23 +19,16 @@ final class HoldGuarantees {
         this.circuit = circuit;
     }
 
-    private record Hold(Slice data, @Nullable Slice guard, boolean high, int offset, int width) {
-        @Nullable Slice guardAt(int start, int size) {
-            return guard == null ? null : project(guard, start, size);
+    private Literal normalize(Slice slice, boolean high) {
+        var source = circuit.aliases.sourceOf(slice);
+        var drivers = circuit.drivers(source.wire());
+        while (drivers.size() == 1 && drivers.getFirst().builtin() == NOT) {
+            var input = Objects.requireNonNull(drivers.getFirst().backward(source));
+            source = circuit.aliases.sourceOf(input);
+            high = !high;
+            drivers = circuit.drivers(source.wire());
         }
-
-        Hold slice(int start, int size) {
-            return new Hold(project(data, start, size), guardAt(start, size), high, offset + start, size);
-        }
-
-        void cover(Hold read, BitSet covered) {
-            var part = data.intersect(read.data);
-            if (part != null && high == read.high && Objects.equals(guardAt(part.lo() - data.lo(), part.width()),
-                    read.guardAt(part.lo() - read.data.lo(), part.width()))) {
-                int start = read.offset + part.lo() - read.data.lo();
-                covered.set(start, start + (read.data.width() == 1 ? read.width : part.width()));
-            }
-        }
+        return new Literal(source, high);
     }
 
     void add(Slice data, @Nullable Slice enable) {
@@ -103,20 +96,24 @@ final class HoldGuarantees {
         return covered.nextClearBit(0) >= data.width();
     }
 
-    private static Slice project(Slice slice, int offset, int width) {
-        return slice.width() == 1 ? slice : new Slice(slice.wire(), slice.lo() + offset, width);
-    }
-
-    private Literal normalize(Slice slice, boolean high) {
-        var source = circuit.aliasSource(slice);
-        var drivers = circuit.drivers(source.wire());
-        while (drivers.size() == 1 && drivers.getFirst().builtin() == NOT) {
-            var input = Objects.requireNonNull(drivers.getFirst().backward(source));
-            source = circuit.aliasSource(input);
-            high = !high;
-            drivers = circuit.drivers(source.wire());
+    private record Hold(Slice data, @Nullable Slice guard, boolean high, int offset, int width) {
+        @Nullable
+        Slice guardAt(int start, int size) {
+            return guard == null ? null : guard.project(start, size);
         }
-        return new Literal(source, high);
+
+        Hold slice(int start, int size) {
+            return new Hold(data.project(start, size), guardAt(start, size), high, offset + start, size);
+        }
+
+        void cover(Hold read, BitSet covered) {
+            var part = data.intersect(read.data);
+            if (part != null && high == read.high && Objects.equals(guardAt(part.lo() - data.lo(), part.width()),
+                    read.guardAt(part.lo() - read.data.lo(), part.width()))) {
+                int start = read.offset + part.lo() - read.data.lo();
+                covered.set(start, start + (read.data.width() == 1 ? read.width : part.width()));
+            }
+        }
     }
 
     private List<Hold> trace(Slice data, @Nullable Slice guard, boolean high, boolean fact) {

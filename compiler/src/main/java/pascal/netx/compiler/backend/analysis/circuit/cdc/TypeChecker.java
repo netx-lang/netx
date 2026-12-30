@@ -66,7 +66,7 @@ record TypeChecker(ClockDomains domains, TypeEnvironment gamma,
         }
         var diagnostics = new CDCDiagnostics(circuit);
         var inputs = edges.stream().map(edge -> new Obligation.Operand(
-                edge.input(), circuit.aliasSource(edge.input()),
+                edge.input(), circuit.aliases.sourceOf(edge.input()),
                 circuit.isConstant(edge.from()) ? local : gamma.definition(edge.from()))).toList();
         for (int i = 0; i < inputs.size(); i++) {
             var input = inputs.get(i);

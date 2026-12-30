@@ -10,11 +10,10 @@ import java.util.BitSet;
 
 import static pascal.netx.compiler.backend.analysis.circuit.cdc.CDCSketch.widthOf;
 import static pascal.netx.util.lang.BuiltinComponent.ASYNC_REGISTER;
-import static pascal.netx.util.lang.BuiltinComponent.SYNC;
 
 final class ZeroAnalysis {
     private static boolean propagates(CDCSketch.Edge edge) {
-        return edge.link() || edge.builtin() == SYNC;
+        return edge.pass() || edge.sequential();
     }
 
     private static void addSources(CDCSketch circuit, Wire wire, ArrayList<Slice> sources) {

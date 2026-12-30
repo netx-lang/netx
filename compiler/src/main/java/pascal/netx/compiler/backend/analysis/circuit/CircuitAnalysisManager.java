@@ -25,7 +25,7 @@ public final class CircuitAnalysisManager {
         new CombinationalLoopAnalysis(pack, aliases).analyze();
 
         aliases.rewriteConstantShift();
-        new CDCAnalysis(pack, clocks).analyze(contract);
+        new CDCAnalysis(pack, clocks, aliases::sourceOf).analyze(contract);
 
         aliases.rewrite();
         new DuplicateElimination(pack, aliases).analyze();

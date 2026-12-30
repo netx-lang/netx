@@ -5,19 +5,21 @@ import pascal.netx.compiler.io.Logger;
 import pascal.netx.compiler.model.circuit.Utils;
 import pascal.netx.compiler.model.circuit.scope.PackageScope;
 import pascal.netx.compiler.model.circuit.signal.Clock;
+import pascal.netx.compiler.model.circuit.signal.Signal;
 import pascal.netx.compiler.model.circuit.signal.Wire;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 public final class CDCAnalysis extends CircuitAnalysis {
     private final Map<Wire, Clock> clocks;
     final CDCSketch circuit;
 
-    public CDCAnalysis(PackageScope pack, Map<Wire, Clock> clocks) {
+    public CDCAnalysis(PackageScope pack, Map<Wire, Clock> clocks, Function<Wire, Signal> sourceOf) {
         super(pack);
         this.clocks = clocks;
-        this.circuit = new CDCSketch(pack);
+        this.circuit = new CDCSketch(pack, sourceOf);
     }
 
     @Override

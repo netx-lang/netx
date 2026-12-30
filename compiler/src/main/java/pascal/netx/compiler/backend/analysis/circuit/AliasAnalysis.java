@@ -10,7 +10,6 @@ import pascal.netx.util.collection.UnionFind;
 
 import javax.annotation.Nonnull;
 import java.util.*;
-import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 import static pascal.netx.util.lang.BuiltinComponent.CAST;
@@ -18,7 +17,7 @@ import static pascal.netx.util.lang.BuiltinComponent.CAST;
 /** Resolve aliases while retaining the original pins until rewrite. */
 public final class AliasAnalysis extends CircuitAnalysis {
     private final UnionFind<Signal> set = new UnionFind<>();
-    private final Map<Signal, Signal> sourceRep = new HashMap<>();
+    private final Map<Signal, Signal> rewriteRep = new HashMap<>();
 
     private final Map<ComponentScope, List<ComponentScope.Alias>> derived = new LinkedHashMap<>();
 
@@ -84,28 +83,32 @@ public final class AliasAnalysis extends CircuitAnalysis {
         toRemove.forEach((parent, children) -> parent.getChildren().removeAll(children));
     }
 
-    private static boolean isSelfAlias(Signal signal) {
-        if (signal instanceof Access(var base, var selector)) {
-            if (base.getType() instanceof BitType(int width)) {
-                return width == selector.getWidth();
-            }
+    private static boolean isSelfAlias(Access access) {
+        return access.base().getType() instanceof BitType(int width) && width == access.selector().getWidth();
+    }
+
+    private static Signal preferRepresentative(Signal current, Signal candidate) {
+        if (current instanceof Value) {
+            return current;
         }
-        return false;
+        if (candidate instanceof Value) {
+            return candidate;
+        }
+        if (current instanceof Access access && access.base().equals(candidate)) {
+            return candidate;
+        }
+        return ((Data) candidate).getIndex() < ((Data) current).getIndex() ? candidate : current;
     }
 
     private void addAliasForScope(ComponentScope scope) {
-        List<Access> selfAlias = new ArrayList<>();
         for (var alias : scope.getAliases()) {
-            if (isSelfAlias(alias.lhs())) {
-                selfAlias.add((Access) alias.lhs());
+            if (alias.lhs() instanceof Access lhs && isSelfAlias(lhs)) {
+                set.union(lhs, lhs.base());
             }
-            if (isSelfAlias(alias.rhs())) {
-                selfAlias.add((Access) alias.rhs());
+            if (alias.rhs() instanceof Access rhs && isSelfAlias(rhs)) {
+                set.union(rhs, rhs.base());
             }
             set.union(alias.lhs(), alias.rhs());
-        }
-        for (var access : selfAlias) {
-            set.union(access, access.base());
         }
     }
 
@@ -118,50 +121,36 @@ public final class AliasAnalysis extends CircuitAnalysis {
      * with both {@code a} of bit(4) and {@code b} of bit(1) need to be dumped.
      */
     private void clearIn(ComponentScope scope) {
-        Set<ComponentScope.Alias> newAlias = new LinkedHashSet<>();
-        Consumer<ComponentScope.Alias> addNew = (alias) -> {
-            alias = normalizeAliasDirection(alias);
-            if (newAlias.contains(alias)) {
-                return;
+        var aliases = scope.getAliases();
+        var retained = new LinkedHashSet<ComponentScope.Alias>();
+        for (var alias : aliases) {
+            if (!(alias.lhs() instanceof Access || alias.rhs() instanceof Access)) {
+                continue;
             }
-
-            var flipped = alias.flip();
-            if (newAlias.contains(flipped)) {
-                if (preferAliasDirection(alias, flipped)) {
-                    newAlias.remove(flipped);
-                } else {
-                    return;
-                }
+            var lhs = normalizeAliasSide(alias.lhs());
+            var rhs = normalizeAliasSide(alias.rhs());
+            if (!isValidDump(lhs) || lhs.equals(rhs)) {
+                continue;
             }
-            newAlias.add(alias);
-        };
-        for (var alias : scope.getAliases()) {
-            if (alias.lhs() instanceof Access || alias.rhs() instanceof Access) {
-                var lhs = normalizeAliasSide(alias.lhs());
-                var rhs = normalizeAliasSide(alias.rhs());
-                if (isValidDump(lhs) && isNotIdentity(lhs, rhs)) {
-                    addNew.accept(new ComponentScope.Alias(lhs, rhs));
-                }
+            if (rhs instanceof Access access && isSelfAlias(access) && access.base().equals(lhs)) {
+                continue;
             }
+            var candidate = lhs instanceof Value
+                    ? new ComponentScope.Alias(rhs, lhs) : new ComponentScope.Alias(lhs, rhs);
+            var flipped = candidate.flip();
+            if (candidate.lhs() instanceof Access && !(candidate.rhs() instanceof Access)) {
+                retained.remove(flipped);
+            } else if (retained.contains(flipped)) {
+                continue;
+            }
+            retained.add(candidate);
         }
-        newAlias.removeIf(alias -> alias.lhs().equals(alias.rhs()));
-        scope.getAliases().clear();
-        scope.getAliases().addAll(newAlias);
+        aliases.clear();
+        aliases.addAll(retained);
     }
 
-    private ComponentScope.Alias normalizeAliasDirection(ComponentScope.Alias alias) {
-        if (alias.lhs() instanceof Value) {
-            return alias.flip();
-        }
-        return alias;
-    }
-
-    private boolean preferAliasDirection(ComponentScope.Alias candidate, ComponentScope.Alias existing) {
-        return isSelectedAssignment(candidate) && !isSelectedAssignment(existing);
-    }
-
-    private boolean isSelectedAssignment(ComponentScope.Alias alias) {
-        return alias.lhs() instanceof Access && !(alias.rhs() instanceof Access);
+    private boolean isValidDump(Signal signal) {
+        return needDump(signal) || (signal instanceof Access access && needDump(access.base()));
     }
 
     private Signal normalizeAliasSide(Signal signal) {
@@ -169,69 +158,30 @@ public final class AliasAnalysis extends CircuitAnalysis {
             return signal;
         }
         var representative = repOf(signal);
-        if (isValidDump(representative)) {
-            return representative;
-        }
-        return signal;
-    }
-
-    private boolean isValidDump(Signal signal) {
-        return needDump(signal) || (signal instanceof Access access && needDump(access.base()));
-    }
-
-    private boolean isNotIdentity(Signal lhs, Signal rhs) {
-        return !lhs.equals(rhs)
-                && (!(rhs instanceof Access access)
-                        || (!isSelfAlias(access) || !access.base().equals(lhs)));
+        return isValidDump(representative) ? representative : signal;
     }
 
     void resolveRepresentatives() {
-        sourceRep.clear();
-        for (var element : set.elements()) {
-            // Set user-defined instances as the representatives for the generated instances
-            if (element.isUserDefined()) {
-                var root = set.find(element);
-                // If there are multiple user-defined instances, decide which to use
-                if (!sourceRep.containsKey(root) || needUpdate(element, sourceRep.get(root))) {
-                    sourceRep.put(root, element);
-                }
+        rewriteRep.clear();
+        for (var signal : set.elements()) {
+            if (signal.isUserDefined()) {
+                rewriteRep.merge(set.find(signal), signal, AliasAnalysis::preferRepresentative);
             }
         }
     }
 
     private boolean needDump(Entity entity) {
-        if (entity instanceof Signal inst) {
-            if (inst.isUserDefined()) {
-                return repOf(inst) == inst;
-            } else {
-                return !hasSourceAlias(inst) && set.find(inst) == inst;
-            }
-        }
-        return false;
-    }
-
-    private boolean needUpdate(Signal now, Signal old) {
-        // Prefer Value to Data
-        if (old instanceof Value) {
+        if (!(entity instanceof Signal signal)) {
             return false;
-        } else if (now instanceof Value) {
-            return true;
-        } else {
-            if (old instanceof Access(var base, var _) && base.equals(now)) {
-                return true;
-            }
-            if (now instanceof Access(var base, var _) && base.equals(old)) {
-                return false;
-            }
-            return ((Data) now).getIndex() < ((Data) old).getIndex();
         }
+        if (signal.isUserDefined()) {
+            return repOf(signal) == signal;
+        }
+        return set.find(signal) == signal && !rewriteRep.containsKey(signal);
     }
 
-    private boolean hasSourceAlias(Signal inst) {
-        if (set.contains(inst)) {
-            return sourceRep.containsKey(set.find(inst));
-        }
-        return false;
+    public Signal sourceOf(Wire wire) {
+        return set.contains(wire) ? set.find(wire) : wire;
     }
 
     @Nonnull
@@ -249,23 +199,19 @@ public final class AliasAnalysis extends CircuitAnalysis {
 
     @Nonnull
     private Signal getNextRep(Signal inst) {
-        // If the inst is a DataAccess, find the alias of its base
-        if (inst instanceof Access(var base, var selector)) {
+        if (inst instanceof Access(var base, var selector) && rewriteRep.containsKey(sourceOf(base))) {
             var baseRep = repOf(base);
-            if (hasSourceAlias(base) && baseRep != base) {
-                if (baseRep.getType() instanceof BitType(int width)) {
-                    if (selector.getWidth() == width) {
-                        return baseRep;
-                    }
+            if (baseRep != base) {
+                if (baseRep.getType() instanceof BitType(int width) && selector.getWidth() == width) {
+                    return baseRep;
                 }
                 return Signal.accessOf(baseRep, selector);
             }
         }
-        // Otherwise find the alias of the inst itself
-        if (set.contains(inst)) {
-            var result = set.find(inst);
-            return Objects.requireNonNullElse(sourceRep.get(result), result);
+        if (!set.contains(inst)) {
+            return inst;
         }
-        return inst;
+        var root = set.find(inst);
+        return rewriteRep.getOrDefault(root, root);
     }
 }

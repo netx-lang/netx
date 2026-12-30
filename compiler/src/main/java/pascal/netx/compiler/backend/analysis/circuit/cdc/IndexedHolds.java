@@ -1,8 +1,8 @@
 package pascal.netx.compiler.backend.analysis.circuit.cdc;
 
 import pascal.netx.compiler.backend.analysis.circuit.cdc.CDCSketch.Slice;
-import pascal.netx.compiler.backend.analysis.circuit.cdc.Obligation.Conditional;
 import pascal.netx.compiler.backend.analysis.circuit.cdc.Obligation.Condition;
+import pascal.netx.compiler.backend.analysis.circuit.cdc.Obligation.Conditional;
 import pascal.netx.compiler.model.circuit.scope.Scope;
 import pascal.netx.compiler.model.circuit.signal.Wire;
 
@@ -133,7 +133,7 @@ record IndexedHolds(int size, String diagnostic) {
             if (slice.equals(operand.source())) {
                 break;
             }
-            slice = hold.diagnostics().circuit().aliasStep(slice);
+            slice = hold.diagnostics().circuit().aliases.step(slice);
         }
         return name;
     }

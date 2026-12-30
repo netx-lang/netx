@@ -141,10 +141,10 @@ final class GateInference {
     private TypeCheckingException glitchConflict(Link link) {
         var diagnostics = new CDCDiagnostics(circuit);
         var output = link.gate.output.root();
-        var name = diagnostics.describe(circuit.aliasSource(link.edge.input()));
+        var name = diagnostics.describe(circuit.aliases.sourceOf(link.edge.input()));
         var other = links.stream().filter(l -> l.gate == link.gate && l.input.root() == output)
                 .findFirst()
-                .map(l -> diagnostics.describe(circuit.aliasSource(l.edge.input())))
+                .map(l -> diagnostics.describe(circuit.aliases.sourceOf(l.edge.input())))
                 .orElse("output");
         var message = "Conflicting clock domains at %s: %s in %s may glitch, must match %s in %s"
                 .formatted(link.edge.builtin(), name, link.input.root().choices.keySet(), other, output.choices.keySet());
